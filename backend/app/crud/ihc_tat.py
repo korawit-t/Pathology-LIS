@@ -95,18 +95,25 @@ def _ihc_stains(db: Session, case_type: CaseType, *filters):
 
 def _latest_outlab(db: Session, case_type: CaseType, stain_ids: list[int]) -> dict[int, dict]:
     """Per stain, its most recent outlab round (a redo is sent again): when it
-    went, when it came back, and where to. Non-gyne has no outlab step."""
-    if case_type != "surgical" or not stain_ids:
+    went, when it came back, and where to. Both case types go out in the same
+    runs; a run detail names its slide in stain_id (surgical) or
+    nongyne_stain_id (non-gyne)."""
+    if not stain_ids:
         return {}
+    stain_col = (
+        SurgicalOutlabRunDetail.stain_id
+        if case_type == "surgical"
+        else SurgicalOutlabRunDetail.nongyne_stain_id
+    )
     rows = (
         db.query(
-            SurgicalOutlabRunDetail.stain_id,
+            stain_col,
             SurgicalOutlabRun.sent_at,
             SurgicalOutlabRunDetail.received_at,
             SurgicalOutlabRun.destination_lab,
         )
         .join(SurgicalOutlabRun, SurgicalOutlabRun.id == SurgicalOutlabRunDetail.outlab_run_id)
-        .filter(SurgicalOutlabRunDetail.stain_id.in_(stain_ids))
+        .filter(stain_col.in_(stain_ids))
         .order_by(SurgicalOutlabRun.sent_at)
         .all()
     )

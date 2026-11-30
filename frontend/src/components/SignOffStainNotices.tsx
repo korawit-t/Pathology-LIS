@@ -25,8 +25,6 @@ interface SignOffStainNoticesProps {
   isPending: boolean;
   fetchStains: (caseId: number) => Promise<SignOffStain[]>;
   markReviewed: (stainId: number) => Promise<unknown>;
-  /** Surgical IHC can be at an outlab; non-gyne has no outlab step. */
-  hasOutlab?: boolean;
 }
 
 const stainLabel = (s: SignOffStain) => [s.block_code, s.test_name].filter(Boolean).join(" — ");
@@ -37,7 +35,6 @@ const SignOffStainNotices: React.FC<SignOffStainNoticesProps> = ({
   isPending,
   fetchStains,
   markReviewed,
-  hasOutlab = true,
 }) => {
   const [stains, setStains] = useState<SignOffStain[]>([]);
   const [marking, setMarking] = useState(false);
@@ -54,7 +51,7 @@ const SignOffStainNotices: React.FC<SignOffStainNoticesProps> = ({
 
   const notBackLabel = (s: SignOffStain): string => {
     if (s.status === "sent") return "at outlab";
-    return hasOutlab && s.is_external ? "not sent yet" : "not stained yet";
+    return s.is_external ? "not sent yet" : "not stained yet";
   };
 
   const handleMarkAllReviewed = async () => {
@@ -85,7 +82,7 @@ const SignOffStainNotices: React.FC<SignOffStainNoticesProps> = ({
               <div style={{ marginBottom: 8, fontSize: 12, color: "#595959" }}>
                 {unreviewed.map((s) => (
                   <span key={s.stain_id} style={{ marginRight: 8 }}>
-                    {stainLabel(s)}{hasOutlab && s.is_external ? " (Outlab)" : ""}
+                    {stainLabel(s)}{s.is_external ? " (Outlab)" : ""}
                   </span>
                 ))}
               </div>

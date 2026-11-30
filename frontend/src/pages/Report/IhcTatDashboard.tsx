@@ -147,12 +147,12 @@ const requestColumns: ColumnsType<IhcTatRequest> = [
 ];
 
 interface IhcTatDashboardProps {
-  /** Surgical (default) or non-gyne cell block IHC. Non-gyne has no outlab step. */
+  /** Surgical (default) or non-gyne cell block IHC. Both go out through the
+   *  same outlab runs, so both have the outlab stage. */
   caseType?: IhcCaseType;
 }
 
 const IhcTatDashboard: React.FC<IhcTatDashboardProps> = ({ caseType = "surgical" }) => {
-  const hasOutlab = caseType === "surgical";
   const [dateRange, setDateRange] = useState<[Dayjs, Dayjs]>([
     dayjs().subtract(2, "month").startOf("month"),
     dayjs().endOf("month"),
@@ -196,14 +196,6 @@ const IhcTatDashboard: React.FC<IhcTatDashboardProps> = ({ caseType = "surgical"
   }, [outstanding]);
 
   const title = caseType === "nongyne" ? "Non-Gyne IHC Turnaround (TAT)" : "IHC Turnaround (TAT)";
-  // Non-gyne IHC is never sent out, so a slide at "pending" just isn't stained yet.
-  const stages = hasOutlab
-    ? STAGES
-    : (Object.fromEntries(
-        Object.entries(STAGES)
-          .filter(([k]) => k !== "sent")
-          .map(([k, v]) => [k, k === "pending" ? { ...v, label: "Not stained yet" } : v]),
-      ) as Partial<typeof STAGES>);
   const shownOutstanding = stageFilter === "all" ? outstanding : outstanding.filter((o) => o.stage === stageFilter);
   const bucketRequests = bucketOpen && data ? data.requests.filter((r) => r.bucket === bucketOpen) : [];
 
@@ -262,7 +254,7 @@ const IhcTatDashboard: React.FC<IhcTatDashboardProps> = ({ caseType = "surgical"
       key: "stage",
       render: (s: IhcOutstandingStage, r) => (
         <Space size={4} direction="vertical">
-          <Tag color={(stages[s] ?? STAGES[s]).color}>{(stages[s] ?? STAGES[s]).label}</Tag>
+          <Tag color={STAGES[s].color}>{STAGES[s].label}</Tag>
           {s === "sent" && (r.lab || r.sent_at) && (
             <Text type="secondary" style={{ fontSize: 12 }}>
               {[r.lab, r.sent_at && `sent ${fmtDate(r.sent_at)}`].filter(Boolean).join(" · ")}
@@ -345,16 +337,14 @@ const IhcTatDashboard: React.FC<IhcTatDashboardProps> = ({ caseType = "surgical"
               hint={summary ? `${summary.on_time_count} / ${summary.requests} requests` : undefined}
             />
           </Col>
-          {hasOutlab && (
-            <Col flex="1 1 220px">
-              <Kpi
-                icon={<SendOutlined />} color="#1890ff" background="#e6f4ff"
-                label="Median at outlab"
-                value={fmtDays(summary?.median_outlab_days)}
-                hint={summary ? `sent → back · ${summary.outlab_requests} outlab, ${summary.inhouse_requests} in-house` : undefined}
-              />
-            </Col>
-          )}
+          <Col flex="1 1 220px">
+            <Kpi
+              icon={<SendOutlined />} color="#1890ff" background="#e6f4ff"
+              label="Median at outlab"
+              value={fmtDays(summary?.median_outlab_days)}
+              hint={summary ? `sent → back · ${summary.outlab_requests} outlab, ${summary.inhouse_requests} in-house` : undefined}
+            />
+          </Col>
           <Col flex="1 1 220px">
             <Kpi
               icon={<ExperimentOutlined />} color="#13c2c2" background="#e6fffb"
@@ -465,8 +455,8 @@ const IhcTatDashboard: React.FC<IhcTatDashboardProps> = ({ caseType = "surgical"
               onChange={(v) => setStageFilter(v as IhcOutstandingStage | "all")}
               options={[
                 { label: `All (${stageCounts.all ?? 0})`, value: "all" },
-                ...(Object.keys(stages) as IhcOutstandingStage[]).map((s) => ({
-                  label: `${stages[s]!.label} (${stageCounts[s] ?? 0})`,
+                ...(Object.keys(STAGES) as IhcOutstandingStage[]).map((s) => ({
+                  label: `${STAGES[s].label} (${stageCounts[s] ?? 0})`,
                   value: s,
                 })),
               ]}

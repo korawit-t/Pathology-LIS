@@ -7,6 +7,8 @@ const { Title, Text } = Typography;
 
 interface PrintDetail {
   id?: number;
+  /** "nongyne" slides have no block */
+  case_type?: string;
   accession_no?: string;
   block_code?: string;
   stain_order?: {
@@ -129,7 +131,10 @@ export const OutlabRunPrint = forwardRef<HTMLDivElement, Props>(
                   const caseObj = specimen?.case;
 
                   const accessionNo = detail.accession_no || stain?.accession_no || block?.accession_no || caseObj?.accession_no || "Unknown Accession";
-                  const blockCode = detail.block_code || block?.block_code || stain?.block_code || "-";
+                  const blockCode =
+                    detail.case_type === "nongyne"
+                      ? "Non-gyne"
+                      : detail.block_code || block?.block_code || stain?.block_code || "-";
                   const testName = stain?.test?.name || stain?.stain_name || "-";
 
                   if (!groupedDetails[accessionNo]) {

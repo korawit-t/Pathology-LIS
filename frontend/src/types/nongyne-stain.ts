@@ -74,3 +74,25 @@ export interface NongyneStainRunPagination {
   total: number;
   items: NongyneStainRun[];
 }
+
+/**
+ * A non-gyne outlab slide waiting in External Lab → Send to Outlab
+ * (backend crud.nongyne_cyto_stain.get_pending_outlab_stains). Patient,
+ * scheme and hospital come with it: useCaseInfoByAccession only knows
+ * surgical cases.
+ */
+export interface NongynePendingOutlabStain {
+  id: number;
+  case_id: number;
+  accession_no?: string | null;
+  hn?: string | null;
+  patient_name?: string | null;
+  birth_date?: string | null;
+  scheme?: string | null;
+  hospital?: string | null;
+  is_cell_block: boolean;
+  slide_no: number;
+  status: string;
+  created_at?: string | null;
+  test?: APTestSimple | null;
+}

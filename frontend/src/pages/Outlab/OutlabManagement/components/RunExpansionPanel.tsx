@@ -98,20 +98,27 @@ export const RunExpansionPanel: React.FC<RunExpansionPanelProps> = ({
                         <CheckCircleOutlined style={{ color: "#52c41a" }} />
                       </Tooltip>
                     )}
-                    <Tag
-                      color="geekblue"
-                      style={{ cursor: "pointer", margin: 0 }}
-                      icon={<HistoryOutlined />}
-                      onClick={() =>
-                        onBlockClick({
-                          id: d.block_id || d.stain_order?.block_id || null,
-                          block_code: d.block_code || undefined,
-                          accession_no: d.accession_no || undefined,
-                        })
-                      }
-                    >
-                      {d.block_code || "-"} — {d.stain_order?.test?.name || "Unknown"}
-                    </Tag>
+                    {d.case_type === "nongyne" ? (
+                      // No block, so no block timeline to open.
+                      <Tag color="magenta" style={{ margin: 0 }}>
+                        Non-gyne — {d.stain_order?.test?.name || "Unknown"}
+                      </Tag>
+                    ) : (
+                      <Tag
+                        color="geekblue"
+                        style={{ cursor: "pointer", margin: 0 }}
+                        icon={<HistoryOutlined />}
+                        onClick={() =>
+                          onBlockClick({
+                            id: d.block_id || d.stain_order?.block_id || null,
+                            block_code: d.block_code || undefined,
+                            accession_no: d.accession_no || undefined,
+                          })
+                        }
+                      >
+                        {d.block_code || "-"} — {d.stain_order?.test?.name || "Unknown"}
+                      </Tag>
+                    )}
                   </Space>
                 ))}
               </Space>

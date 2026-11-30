@@ -35,6 +35,7 @@ interface CaseViewItem {
   patient_name: string;
   block_code: string;
   block_id?: number | null;
+  case_type?: string;
   stain_name: string;
   stain_category: string;
   destination_lab?: string;
@@ -96,6 +97,7 @@ export const CaseViewTab: React.FC<CaseViewTabProps> = ({ refreshTrigger, onRece
       patient_name: caseInfo.patient_name || d.patient_name || "-",
       block_code: d.block_code || "-",
       block_id: d.block_id ?? d.stain_order?.block_id,
+      case_type: d.case_type,
       stain_name: d.stain_order?.test?.name || "Unknown",
       stain_category: d.stain_order?.test?.category || "",
       destination_lab: run.destination_lab,
@@ -173,7 +175,7 @@ export const CaseViewTab: React.FC<CaseViewTabProps> = ({ refreshTrigger, onRece
       dataIndex: "block_code",
       key: "block_code",
       width: 80,
-      render: (text) => <BlockTag text={text} />,
+      render: (text, record) => <BlockTag text={text} caseType={record.case_type} />,
     },
     {
       title: "Stain",

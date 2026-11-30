@@ -4,6 +4,7 @@ import {
   NongyneStainCreate,
   NongyneStainUpdate,
   NongyneStainRun,
+  NongynePendingOutlabStain,
 } from "../types/nongyne-stain";
 import type { SignOffStain } from "../types/stains";
 
@@ -56,6 +57,16 @@ const NongyneStainService = {
     const res = await api.get<NongyneCytologyStain[]>(
       "/nongyne-stains/registered-queue",
     );
+    return res.data;
+  },
+
+  /**
+   * Outlab slides not sent yet — the non-gyne rows of External Lab → Send to
+   * Outlab. They are sent with SurgicalBlockStainService.createOutlabRun
+   * (nongyne_stain_ids), in the same runs as surgical slides.
+   */
+  getPendingOutlab: async (): Promise<NongynePendingOutlabStain[]> => {
+    const res = await api.get<NongynePendingOutlabStain[]>("/nongyne-stains/pending-outlab");
     return res.data;
   },
 

@@ -1,5 +1,5 @@
 from pydantic import BaseModel, ConfigDict, field_validator
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional, List
 
 
@@ -56,6 +56,24 @@ class NongyneStainResponse(BaseModel):
         return v
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class NongynePendingOutlabStain(BaseModel):
+    """A non-gyne outlab slide waiting in External Lab → Send to Outlab
+    (crud.nongyne_cyto_stain.get_pending_outlab_stains)."""
+    id: int
+    case_id: int
+    accession_no: Optional[str] = None
+    hn: Optional[str] = None
+    patient_name: Optional[str] = None
+    birth_date: Optional[date] = None
+    scheme: Optional[str] = None
+    hospital: Optional[str] = None
+    is_cell_block: bool = False
+    slide_no: int
+    status: str
+    created_at: Optional[datetime] = None
+    test: Optional[APTestSimple] = None
 
 
 # --- Schema สำหรับการจัดการ Batch Run (ย้อมเป็นกลุ่ม) ---

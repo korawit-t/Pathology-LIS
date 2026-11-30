@@ -210,7 +210,6 @@ const NongyneSignOffPage: React.FC<NongyneSignOffPageProps> = ({
             isPending={isCasePending}
             fetchStains={NongyneStainService.getSignOffStains}
             markReviewed={markStainReviewed}
-            hasOutlab={false}
           />
 
           {/* Slide Quality */}

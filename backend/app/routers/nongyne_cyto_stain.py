@@ -15,6 +15,7 @@ from app.schemas.nongyne_cyto_stain import (
     NongyneStainResponse,
     NongyneStainCreate,
     NongyneStainUpdate,
+    NongynePendingOutlabStain,
 )
 from app.models.nongyne_cyto_stain import NongyneStainRun, NongyneStainRunDetail, NongyneCytologyStain
 from app.models.nongyne_cyto_case import NongyneCytologyCase
@@ -42,6 +43,14 @@ def read_registered_queue(db: Session = Depends(get_db)):
     ดึงสไลด์ status='pending' พร้อมข้อมูล Master Data (Test Name/Price)
     """
     return crud.get_registered_queue_stains(db)
+
+
+@router.get("/pending-outlab", response_model=List[NongynePendingOutlabStain])
+def read_pending_outlab(db: Session = Depends(get_db)):
+    """Outlab slides not sent yet — the non-gyne rows of External Lab →
+    Send to Outlab. Sending them goes through /surgical-block-stains/outlab-runs
+    (nongyne_stain_ids), the same runs surgical slides travel in."""
+    return crud.get_pending_outlab_stains(db)
 
 
 # 2. ดึงสไลด์ที่รอพิมพ์ Label

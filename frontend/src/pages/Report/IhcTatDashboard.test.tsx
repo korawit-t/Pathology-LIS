@@ -186,19 +186,19 @@ it("reloads both views for the picked period", async () => {
   expect(SurgicalReportService.getIhcOutstanding).toHaveBeenCalledTimes(2);
 });
 
-it("serves non-gyne IHC without the outlab parts", async () => {
+it("serves non-gyne IHC with its outlab round, like surgical", async () => {
   vi.mocked(SurgicalReportService.getIhcTat).mockResolvedValue(
-    stats({ by_lab: [], requests: [request({ source: "in-house", lab: null, outlab_days: null })] }),
+    stats({ requests: [request({ accession_no: "N26-00001" })] }),
   );
   vi.mocked(SurgicalReportService.getIhcOutstanding).mockResolvedValue([
-    openCase({ stage: "pending", markers: [{ name: "CK7", status: "pending", is_external: true }], sent_at: null, lab: null }),
+    openCase({ accession_no: "N26-00010", markers: [{ name: "CK7", status: "sent", is_external: true }] }),
   ]);
   render(<IhcTatDashboard caseType="nongyne" />);
 
   expect(await screen.findByText("Non-Gyne IHC Turnaround (TAT)")).toBeInTheDocument();
   expect(SurgicalReportService.getIhcTat).toHaveBeenCalledWith(expect.any(String), expect.any(String), "nongyne");
   expect(SurgicalReportService.getIhcOutstanding).toHaveBeenCalledWith("nongyne");
-  expect(screen.queryByText("Median at outlab")).not.toBeInTheDocument();
-  expect(screen.queryByText(/At outlab \(/)).not.toBeInTheDocument();      // no "sent" stage filter
-  expect(await screen.findByText("Not stained yet")).toBeInTheDocument();  // never "Not sent"
+  // Non-gyne slides go out in the same outlab runs, so the outlab parts show.
+  expect(screen.getByText("Median at outlab")).toBeInTheDocument();
+  expect(await screen.findByText(/At outlab \(1\)/)).toBeInTheDocument();
 });

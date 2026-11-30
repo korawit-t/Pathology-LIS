@@ -102,6 +102,10 @@ def create_outlab_run(
     db: Session = Depends(get_db), 
     current_user=Depends(get_current_user)
 ):
+    """One shipment to one lab: surgical block stains (stain_ids) and
+    non-gyne stains (nongyne_stain_ids) can travel together."""
+    if not obj_in.stain_ids and not obj_in.nongyne_stain_ids:
+        raise HTTPException(status_code=400, detail="No slides selected for this outlab run")
     return crud.create_outlab_run(db, obj_in=obj_in, user_id=current_user.id)
 
 @router.get("/outlab-runs", response_model=List[OutlabRunResponse])

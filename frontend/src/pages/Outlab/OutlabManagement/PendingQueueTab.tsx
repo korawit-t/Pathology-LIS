@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Table,
   Tag,
@@ -22,11 +22,14 @@ import dayjs from "dayjs";
 import api from "../../../services/httpClient";
 import SurgicalBlockService from "../../../services/surgicalBlockService";
 import SurgicalBlockStainService from "../../../services/surgicalBlockStainService";
+import NongyneStainService from "../../../services/nongyneStainService";
 import { useAuth } from "../../../hooks/useAuth";
 import { useCaseInfoByAccession } from "../../../hooks/useCaseInfoByAccession";
 import BlockHistoryDrawer from "../../SurgicalBlock/components/BlockHistoryDrawer";
 import { formatPatientName } from "../../../utils/patientName";
-import type { OutlabBlock, CaseInfo, ExternalLab } from "./types";
+import type { NongynePendingOutlabStain } from "../../../types/nongyne-stain";
+import type { OutlabBlock, CaseInfo, ExternalLab, OutlabQueueRow } from "./types";
+import { NongyneTag } from "./components/OutlabCellRenderers";
 
 const { Text } = Typography;
 
@@ -34,10 +37,23 @@ interface PendingQueueTabProps {
   onSent?: () => void;
 }
 
+const ageFrom = (birthDate?: string | null) =>
+  birthDate ? dayjs().diff(dayjs(birthDate), "year") : null;
+
+/** A surgical block's outlab stains that haven't gone out yet. */
+const pendingOutlabStains = (block: OutlabBlock) =>
+  (block.stains || []).filter((s) => s.test?.is_external === true && s.status === "pending");
+
+/**
+ * The Send to Outlab queue: surgical blocks and non-gyne cases with outlab
+ * stains not sent yet. Both kinds go out in the same run — a run is one
+ * shipment to one lab — so they share one table and one dispatch modal.
+ */
 export const PendingQueueTab: React.FC<PendingQueueTabProps> = ({ onSent }) => {
   const { user } = useAuth();
   const { resolveCaseInfo } = useCaseInfoByAccession();
   const [blocks, setBlocks] = useState<OutlabBlock[]>([]);
+  const [nongyneStains, setNongyneStains] = useState<NongynePendingOutlabStain[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [isModalVisible, setIsModalVisible] = useState(false);
@@ -48,46 +64,41 @@ export const PendingQueueTab: React.FC<PendingQueueTabProps> = ({ onSent }) => {
   const [trackingNumber, setTrackingNumber] = useState("");
   const [caseMap, setCaseMap] = useState<Record<string, CaseInfo>>({});
 
+  const fetchSurgical = async () => {
+    // Filtered server-side (has_pending_outlab) rather than "most recent 200
+    // blocks, then filter client-side" — that older approach silently
+    // dropped cases where an outlab IHC was ordered on a block created long
+    // before the 200 newest blocks in the system (e.g. additional immuno
+    // ordered after initial workup).
+    const res = await SurgicalBlockService.getBlocks({ has_pending_outlab: true });
+    const data: OutlabBlock[] = res.items || (Array.isArray(res) ? res : []);
+    const outlabBlocks = data.filter((block) => pendingOutlabStains(block).length > 0);
+    setBlocks(outlabBlocks);
+
+    const caseByAcc = await resolveCaseInfo(outlabBlocks.map((b) => b.accession_no));
+    const map: Record<string, CaseInfo> = {};
+    Object.entries(caseByAcc).forEach(([acc, c]) => {
+      map[acc] = {
+        hn: c.hn || "-",
+        patient_name: formatPatientName(c.patient),
+        age: ageFrom(c.patient?.birth_date),
+        scheme: c.medical_scheme?.name || "-",
+        hospital: c.hospital?.name || "-",
+      };
+    });
+    setCaseMap(map);
+  };
+
   const fetchData = async () => {
     setLoading(true);
-    try {
-      // Filtered server-side (has_pending_outlab) rather than "most recent 200
-      // blocks, then filter client-side" — that older approach silently
-      // dropped cases where an outlab IHC was ordered on a block created long
-      // before the 200 newest blocks in the system (e.g. additional immuno
-      // ordered after initial workup).
-      const res = await SurgicalBlockService.getBlocks({ has_pending_outlab: true });
-      const data: OutlabBlock[] = res.items || (Array.isArray(res) ? res : []);
-      const outlabBlocks = data.filter((block) => {
-        if (!block.stains || !Array.isArray(block.stains)) return false;
-        return block.stains.some(
-          (s) => s.test?.is_external === true && s.status === "pending"
-        );
-      });
-      setBlocks(outlabBlocks);
-
-      const accNos = outlabBlocks.map((b) => b.accession_no);
-      const caseByAcc = await resolveCaseInfo(accNos);
-      const map: Record<string, CaseInfo> = {};
-      Object.entries(caseByAcc).forEach(([acc, c]) => {
-        const today = dayjs();
-        const age = c.patient?.birth_date
-          ? today.diff(dayjs(c.patient.birth_date), "year")
-          : null;
-        map[acc] = {
-          hn: c.hn || "-",
-          patient_name: formatPatientName(c.patient),
-          age,
-          scheme: c.medical_scheme?.name || "-",
-          hospital: c.hospital?.name || "-",
-        };
-      });
-      setCaseMap(map);
-    } catch {
-      message.error("Failed to load block data");
-    } finally {
-      setLoading(false);
-    }
+    // Either half failing leaves the other on screen.
+    const [surgical, nongyne] = await Promise.allSettled([
+      fetchSurgical(),
+      NongyneStainService.getPendingOutlab().then(setNongyneStains),
+    ]);
+    if (surgical.status === "rejected") message.error("Failed to load block data");
+    if (nongyne.status === "rejected") message.error("Failed to load non-gyne outlab stains");
+    setLoading(false);
   };
 
   const fetchExternalLabs = async () => {
@@ -105,16 +116,65 @@ export const PendingQueueTab: React.FC<PendingQueueTabProps> = ({ onSent }) => {
     fetchExternalLabs();
   }, []);
 
-  const selectedBlocks = blocks.filter((b) => selectedRowKeys.includes(b.id));
-  const selectedStainItems = selectedBlocks.flatMap((b) =>
-    (b.stains || [])
-      .filter((s) => s.test?.is_external === true && s.status === "pending")
-      .map((s) => ({
-        blockLabel: `${b.specimen_label || ""}${b.block_no || ""}`,
-        accessionNo: b.accession_no,
-        stainName: s.test?.name || "Unknown",
-        stainId: s.id,
-      }))
+  const rows: OutlabQueueRow[] = useMemo(() => {
+    const surgicalRows: OutlabQueueRow[] = blocks.map((b) => ({
+      key: `s-${b.id}`,
+      caseType: "surgical",
+      accessionNo: b.accession_no || b.specimen?.accession_no,
+      blockId: b.id,
+      blockLabel: `${b.specimen_label || ""}${b.block_no || ""}`,
+      blockCode: b.block_code,
+      isDecal: b.is_decal,
+      specimenName: b.specimen_name,
+      info: caseMap[b.accession_no || ""] || {},
+      stains: pendingOutlabStains(b).map((s) => ({
+        id: s.id,
+        name: s.test?.name || "Unknown",
+        category: s.test?.category,
+        createdAt: s.created_at,
+      })),
+    }));
+
+    // One row per non-gyne case: it has no blocks, its slides hang off the case.
+    const byCase = new Map<number, OutlabQueueRow>();
+    for (const s of nongyneStains) {
+      let row = byCase.get(s.case_id);
+      if (!row) {
+        row = {
+          key: `n-${s.case_id}`,
+          caseType: "nongyne",
+          accessionNo: s.accession_no ?? undefined,
+          isCellBlock: s.is_cell_block,
+          info: {
+            hn: s.hn || "-",
+            patient_name: s.patient_name || "-",
+            age: ageFrom(s.birth_date),
+            scheme: s.scheme || "-",
+            hospital: s.hospital || "-",
+          },
+          stains: [],
+        };
+        byCase.set(s.case_id, row);
+      }
+      row.stains.push({
+        id: s.id,
+        name: s.test?.name || "Unknown",
+        category: s.test?.category,
+        createdAt: s.created_at ?? undefined,
+      });
+    }
+    return [...surgicalRows, ...byCase.values()];
+  }, [blocks, caseMap, nongyneStains]);
+
+  const selectedRows = rows.filter((r) => selectedRowKeys.includes(r.key));
+  const selectedStainItems = selectedRows.flatMap((r) =>
+    r.stains.map((s) => ({
+      caseType: r.caseType,
+      blockLabel: r.blockLabel,
+      accessionNo: r.accessionNo,
+      stainName: s.name,
+      stainId: s.id,
+    })),
   );
 
   const handleCreateRun = async () => {
@@ -126,11 +186,14 @@ export const PendingQueueTab: React.FC<PendingQueueTabProps> = ({ onSent }) => {
       message.warning("No stain items selected");
       return;
     }
+    const idsOf = (caseType: OutlabQueueRow["caseType"]) =>
+      selectedStainItems.filter((i) => i.caseType === caseType).map((i) => i.stainId);
     setSubmitting(true);
     try {
       await SurgicalBlockStainService.createOutlabRun({
         destination_lab: destinationLab,
-        stain_ids: selectedStainItems.map((i) => i.stainId),
+        stain_ids: idsOf("surgical"),
+        nongyne_stain_ids: idsOf("nongyne"),
         tracking_number: trackingNumber || undefined,
       });
       message.success("Outlab run created successfully");
@@ -147,7 +210,7 @@ export const PendingQueueTab: React.FC<PendingQueueTabProps> = ({ onSent }) => {
     }
   };
 
-  const columns: ColumnsType<OutlabBlock> = [
+  const columns: ColumnsType<OutlabQueueRow> = [
     {
       title: "Case / Block",
       key: "block_info",
@@ -155,13 +218,14 @@ export const PendingQueueTab: React.FC<PendingQueueTabProps> = ({ onSent }) => {
       render: (_, record) => (
         <Space direction="vertical" size={0}>
           <Text strong style={{ fontSize: 15 }}>
-            {record.accession_no || record.specimen?.accession_no}
+            {record.accessionNo}
           </Text>
-          <Tag color="cyan">
-            {record.specimen_label}
-            {record.block_no}
-          </Tag>
-          {record.is_decal && <Tag color="volcano">Decal</Tag>}
+          {record.caseType === "nongyne" ? (
+            <NongyneTag />
+          ) : (
+            <Tag color="cyan">{record.blockLabel}</Tag>
+          )}
+          {record.isDecal && <Tag color="volcano">Decal</Tag>}
         </Space>
       ),
     },
@@ -169,41 +233,31 @@ export const PendingQueueTab: React.FC<PendingQueueTabProps> = ({ onSent }) => {
       title: "Patient",
       key: "patient_info",
       width: 180,
-      render: (_, record) => {
-        const info = caseMap[record.accession_no || ""] || ({} as Partial<CaseInfo>);
-        return (
-          <Space direction="vertical" size={0}>
-            <Text strong style={{ fontSize: 13 }}>{info.patient_name || "-"}</Text>
-            <Text type="secondary" style={{ fontSize: 12 }}>HN: {info.hn || "-"}</Text>
-            {info.age != null && <Text type="secondary" style={{ fontSize: 12 }}>Age {info.age} yrs</Text>}
-          </Space>
-        );
-      },
+      render: (_, record) => (
+        <Space direction="vertical" size={0}>
+          <Text strong style={{ fontSize: 13 }}>{record.info.patient_name || "-"}</Text>
+          <Text type="secondary" style={{ fontSize: 12 }}>HN: {record.info.hn || "-"}</Text>
+          {record.info.age != null && <Text type="secondary" style={{ fontSize: 12 }}>Age {record.info.age} yrs</Text>}
+        </Space>
+      ),
     },
     {
       title: "Scheme / Hospital",
       key: "scheme_hospital",
       width: 150,
-      render: (_, record) => {
-        const info = caseMap[record.accession_no || ""] || ({} as Partial<CaseInfo>);
-        return (
-          <Space direction="vertical" size={0}>
-            <Text style={{ fontSize: 12 }}>{info.scheme || "-"}</Text>
-            <Text type="secondary" style={{ fontSize: 12 }}>{info.hospital || "-"}</Text>
-          </Space>
-        );
-      },
+      render: (_, record) => (
+        <Space direction="vertical" size={0}>
+          <Text style={{ fontSize: 12 }}>{record.info.scheme || "-"}</Text>
+          <Text type="secondary" style={{ fontSize: 12 }}>{record.info.hospital || "-"}</Text>
+        </Space>
+      ),
     },
     {
       title: "Order Date",
       key: "order_date",
       width: 120,
       render: (_, record) => {
-        const stains = (record.stains || []).filter(
-          (s) => s.test?.is_external === true && s.status === "pending"
-        );
-        const dates = stains.map((s) => s.created_at).filter(Boolean).sort();
-        const date = dates[0];
+        const date = record.stains.map((s) => s.createdAt).filter(Boolean).sort()[0];
         return date ? (
           <Text type="secondary" style={{ fontSize: 13 }}>
             {dayjs(date).format("DD/MM/YYYY")}
@@ -217,48 +271,46 @@ export const PendingQueueTab: React.FC<PendingQueueTabProps> = ({ onSent }) => {
       title: "Specimen",
       key: "specimen_name",
       render: (_, record) => (
-        <Text type="secondary">{record.specimen_name || "-"}</Text>
+        <Text type="secondary">
+          {record.specimenName || (record.isCellBlock ? "Cell block" : "-")}
+        </Text>
       ),
     },
     {
       title: "Outlab Stains (pending)",
       key: "outlab_items",
-      render: (_, record) => {
-        const stains = (record.stains || []).filter(
-          (s) => s.test?.is_external === true && s.status === "pending"
-        );
-        return (
-          <Space wrap size={4}>
-            {stains.map((s) => (
-              <Tag key={s.id} color="purple">
-                {s.test?.name || "Unknown"}
-                {s.test?.category ? ` (${s.test.category})` : ""}
-              </Tag>
-            ))}
-          </Space>
-        );
-      },
+      render: (_, record) => (
+        <Space wrap size={4}>
+          {record.stains.map((s) => (
+            <Tag key={s.id} color="purple">
+              {s.name}
+              {s.category ? ` (${s.category})` : ""}
+            </Tag>
+          ))}
+        </Space>
+      ),
     },
     {
       title: "",
       key: "history",
       width: 48,
-      render: (_, record) => (
-        <Button
-          type="text"
-          icon={<HistoryOutlined style={{ color: "#8c8c8c" }} />}
-          size="small"
-          title="Block Timeline"
-          onClick={(e) => {
-            e.stopPropagation();
-            setHistoryBlock({
-              id: record.id,
-              block_code: record.block_code || `${record.specimen_label || ""}${record.block_no || ""}`,
-              accession_no: record.accession_no,
-            });
-          }}
-        />
-      ),
+      render: (_, record) =>
+        record.blockId != null ? (
+          <Button
+            type="text"
+            icon={<HistoryOutlined style={{ color: "#8c8c8c" }} />}
+            size="small"
+            title="Block Timeline"
+            onClick={(e) => {
+              e.stopPropagation();
+              setHistoryBlock({
+                id: record.blockId as number,
+                block_code: record.blockCode || record.blockLabel,
+                accession_no: record.accessionNo,
+              });
+            }}
+          />
+        ) : null,
     },
   ];
 
@@ -270,7 +322,7 @@ export const PendingQueueTab: React.FC<PendingQueueTabProps> = ({ onSent }) => {
             Refresh
           </Button>
           {selectedRowKeys.length > 0 && (
-            <Text type="secondary">{selectedRowKeys.length} block(s) selected / {selectedStainItems.length} stain(s)</Text>
+            <Text type="secondary">{selectedRowKeys.length} block(s) / case(s) selected / {selectedStainItems.length} stain(s)</Text>
           )}
         </Space>
         <Button
@@ -286,8 +338,8 @@ export const PendingQueueTab: React.FC<PendingQueueTabProps> = ({ onSent }) => {
       <Table
         rowSelection={{ selectedRowKeys, onChange: setSelectedRowKeys }}
         columns={columns}
-        dataSource={blocks}
-        rowKey="id"
+        dataSource={rows}
+        rowKey="key"
         loading={loading}
         pagination={{ pageSize: 15 }}
         locale={{ emptyText: "No items pending outlab dispatch" }}
@@ -343,8 +395,11 @@ export const PendingQueueTab: React.FC<PendingQueueTabProps> = ({ onSent }) => {
         <Text strong>Stains to dispatch ({selectedStainItems.length} item(s)):</Text>
         <div style={{ maxHeight: 220, overflowY: "auto", marginTop: 8, padding: "8px 12px", background: "#fafafa", borderRadius: 6, border: "1px solid #f0f0f0" }}>
           {selectedStainItems.map((item, idx) => (
-            <div key={idx} style={{ display: "flex", justifyContent: "space-between", padding: "4px 0", borderBottom: idx < selectedStainItems.length - 1 ? "1px dashed #e8e8e8" : "none" }}>
-              <Text>{item.accessionNo} — <Text type="secondary">{item.blockLabel}</Text></Text>
+            <div key={`${item.caseType}-${item.stainId}`} style={{ display: "flex", justifyContent: "space-between", padding: "4px 0", borderBottom: idx < selectedStainItems.length - 1 ? "1px dashed #e8e8e8" : "none" }}>
+              <Text>
+                {item.accessionNo} —{" "}
+                {item.caseType === "nongyne" ? <NongyneTag /> : <Text type="secondary">{item.blockLabel}</Text>}
+              </Text>
               <Tag color="purple" style={{ margin: 0 }}>{item.stainName}</Tag>
             </div>
           ))}
