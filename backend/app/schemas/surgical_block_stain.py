@@ -160,20 +160,30 @@ class StainingRunResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 # --- Outlab Run Details ---
+class OutlabStainOrder(StainResponse):
+    """The slide an outlab run detail sent. A non-gyne slide has no block."""
+    block_id: Optional[int] = None
+
+
 class OutlabRunDetailResponse(BaseModel):
     id: int
-    stain_id: int
+    # Exactly one of the two is set (ck_outlab_detail_one_stain).
+    stain_id: Optional[int] = None
+    nongyne_stain_id: Optional[int] = None
+    case_type: str = "surgical"
     outlab_run_id: int
     is_success: bool
     remark: Optional[str] = None
     accession_no: Optional[str] = None
     block_code: Optional[str] = None
     block_id: Optional[int] = None
+    hn: Optional[str] = None
+    patient_name: Optional[str] = None
     received_at: Optional[datetime] = None
     received_by_id: Optional[int] = None
     is_hosxp_keyed: bool = False
     hosxp_keyed_at: Optional[datetime] = None
-    stain_order: Optional[StainResponse] = None
+    stain_order: Optional[OutlabStainOrder] = None
 
     @model_validator(mode="after")
     def set_flattened_fields(self):
@@ -189,7 +199,9 @@ class OutlabRunDetailResponse(BaseModel):
 # --- Outlab Run (Header) ---
 class OutlabRunCreate(BaseModel):
     destination_lab: str
-    stain_ids: List[int]
+    # Surgical block stains and non-gyne stains travel in the same run.
+    stain_ids: List[int] = []
+    nongyne_stain_ids: List[int] = []
     tracking_number: Optional[str] = None
 
 class OutlabRunUpdate(BaseModel):

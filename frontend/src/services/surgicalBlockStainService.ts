@@ -8,18 +8,26 @@ import {
   SignOffStain,
 } from "../types/stains";
 
+/** Which table an outlab run detail's slide lives in. A run is one shipment
+ *  to one lab, so surgical and non-gyne slides travel in the same runs. */
+export type OutlabCaseType = "surgical" | "nongyne";
+
 export interface OutlabRunDetail {
   id: number;
+  case_type?: OutlabCaseType;
+  stain_id?: number | null;
+  nongyne_stain_id?: number | null;
   accession_no?: string | null;
   hn?: string | null;
   patient_name?: string | null;
+  /** null for a non-gyne slide: it has no block */
   block_id?: number | null;
   block_code?: string | null;
   received_at?: string | null;
   is_hosxp_keyed?: boolean;
   hosxp_keyed_at?: string | null;
   stain_order?: {
-    block_id?: number;
+    block_id?: number | null;
     test?: { name?: string; category?: string };
   };
 }
@@ -208,7 +216,13 @@ const SurgicalBlockStainService = {
   },
 
   // --- Outlab Runs ---
-  createOutlabRun: async (payload: { destination_lab: string; stain_ids: number[]; tracking_number?: string }): Promise<unknown> => {
+  createOutlabRun: async (payload: {
+    destination_lab: string;
+    stain_ids: number[];
+    /** non-gyne slides sent in the same run */
+    nongyne_stain_ids?: number[];
+    tracking_number?: string;
+  }): Promise<unknown> => {
     const res = await api.post("/surgical-block-stains/outlab-runs", payload);
     return res.data;
   },

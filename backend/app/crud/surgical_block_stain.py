@@ -16,6 +16,8 @@ from app.models.surgical_block_stain import (
     SurgicalOutlabRun,
     SurgicalOutlabRunDetail,
 )
+from app.models.nongyne_cyto_stain import NongyneCytologyStain
+from app.models.nongyne_cyto_case import NongyneCytologyCase
 from app.utils.block_workflow import stage_filter
 from app.utils.stain_filters import is_keyable_stain, is_not_he_base_test
 from app.enums.case_states import (
@@ -602,19 +604,20 @@ def create_outlab_run(db: Session, obj_in: OutlabRunCreate, user_id: int):
     db.add(db_run)
     db.flush()  # เพื่อให้ได้ db_run.id
 
-    for stain_id in obj_in.stain_ids:
-        # อัปเดตสถานะของสไลด์ว่าส่ง outlab แล้ว
-        stain_order = db.query(SurgicalBlockStain).get(stain_id)
-        if stain_order:
-            stain_order.status = "sent"
-            track_ready(stain_order)  # a redo sent out again isn't readable any more
+    # Surgical block stains and non-gyne stains go out in the same run (one
+    # shipment to one lab); each detail points at one of the two tables.
+    for model, ids, fk in (
+        (SurgicalBlockStain, obj_in.stain_ids, "stain_id"),
+        (NongyneCytologyStain, obj_in.nongyne_stain_ids, "nongyne_stain_id"),
+    ):
+        for stain_id in ids:
+            # อัปเดตสถานะของสไลด์ว่าส่ง outlab แล้ว
+            stain_order = db.get(model, stain_id)
+            if stain_order:
+                stain_order.status = "sent"
+                track_ready(stain_order)  # a redo sent out again isn't readable any more
 
-        detail = SurgicalOutlabRunDetail(
-            outlab_run_id=db_run.id,
-            stain_id=stain_id,
-            is_success=True
-        )
-        db.add(detail)
+            db.add(SurgicalOutlabRunDetail(outlab_run_id=db_run.id, is_success=True, **{fk: stain_id}))
 
     db.commit()
     db.refresh(db_run)
@@ -660,8 +663,43 @@ def get_unkeyed_outlab_by_hn(db: Session) -> dict:
         entry = by_hn.setdefault(hn, {"patient_name": patient_name, "items": []})
         entry["items"].append({
             "id": detail.id,
+            "case_type": "surgical",
             "accession_no": case.accession_no,
             "block_code": stain.block.block_code,
+            "stain_name": stain.test.name if stain.test else "Unknown",
+            "destination_lab": detail.outlab_run.destination_lab if detail.outlab_run else None,
+        })
+
+    nongyne_details = (
+        db.query(SurgicalOutlabRunDetail)
+        .options(
+            joinedload(SurgicalOutlabRunDetail.nongyne_stain_order)
+            .joinedload(NongyneCytologyStain.test),
+            joinedload(SurgicalOutlabRunDetail.nongyne_stain_order)
+            .joinedload(NongyneCytologyStain.case)
+            .joinedload(NongyneCytologyCase.patient)
+            .joinedload(Patient.title),
+            joinedload(SurgicalOutlabRunDetail.outlab_run),
+        )
+        .filter(
+            SurgicalOutlabRunDetail.nongyne_stain_id.isnot(None),
+            SurgicalOutlabRunDetail.is_hosxp_keyed.is_(False),
+        )
+        .all()
+    )
+    for detail in nongyne_details:
+        stain = detail.nongyne_stain_order
+        case = stain.case if stain else None
+        if not case or not case.hn:
+            continue
+        entry = by_hn.setdefault(
+            case.hn, {"patient_name": full_patient_name(case.patient, default="-"), "items": []}
+        )
+        entry["items"].append({
+            "id": detail.id,
+            "case_type": "nongyne",
+            "accession_no": case.accession_no,
+            "block_code": None,
             "stain_name": stain.test.name if stain.test else "Unknown",
             "destination_lab": detail.outlab_run.destination_lab if detail.outlab_run else None,
         })
@@ -679,6 +717,13 @@ def get_outlab_runs(db: Session, skip: int = 0, limit: int = 100):
             .joinedload(SurgicalBlock.specimen)
             .joinedload(SurgicalSpecimen.case)
             .joinedload(SurgicalCase.patient),
+            joinedload(SurgicalOutlabRun.details)
+            .joinedload(SurgicalOutlabRunDetail.nongyne_stain_order)
+            .joinedload(NongyneCytologyStain.case)
+            .joinedload(NongyneCytologyCase.patient),
+            joinedload(SurgicalOutlabRun.details)
+            .joinedload(SurgicalOutlabRunDetail.nongyne_stain_order)
+            .joinedload(NongyneCytologyStain.test),
             joinedload(SurgicalOutlabRun.operator),
             joinedload(SurgicalOutlabRun.received_by),
         )
@@ -692,6 +737,9 @@ def get_outlab_runs(db: Session, skip: int = 0, limit: int = 100):
     for run in runs:
         details = []
         for detail in run.details:
+            if detail.nongyne_stain_id is not None:
+                details.append(_nongyne_outlab_detail(detail))
+                continue
             stain = detail.stain_order
             accession_no = None
             block_code = None
@@ -734,6 +782,8 @@ def get_outlab_runs(db: Session, skip: int = 0, limit: int = 100):
             details.append({
                 "id": detail.id,
                 "stain_id": detail.stain_id,
+                "nongyne_stain_id": None,
+                "case_type": "surgical",
                 "outlab_run_id": detail.outlab_run_id,
                 "is_success": detail.is_success,
                 "remark": detail.remark,
@@ -762,6 +812,54 @@ def get_outlab_runs(db: Session, skip: int = 0, limit: int = 100):
         })
     return result
 
+def _nongyne_outlab_detail(detail) -> dict:
+    """get_outlab_runs' row for a non-gyne slide: the surgical row's shape,
+    with no block."""
+    stain = detail.nongyne_stain_order
+    case = stain.case if stain else None
+    accession_no = case.accession_no if case else None
+    stain_dict = None
+    if stain:
+        stain_dict = {
+            "id": stain.id,
+            "block_id": None,
+            "test_id": stain.test_id,
+            "slide_no": stain.slide_no,
+            "status": stain.status,
+            "is_printed": bool(stain.is_printed),
+            "printed_at": stain.printed_at,
+            "created_at": stain.created_at,
+            "accession_no": accession_no,
+            "block_code": None,
+            "block": None,
+            "test": {
+                "id": stain.test.id,
+                "name": stain.test.name,
+                "category": stain.test.category,
+                "price_tier_1": stain.test.price_tier_1,
+                "is_external": stain.test.is_external,
+            } if stain.test else None,
+        }
+    return {
+        "id": detail.id,
+        "stain_id": None,
+        "nongyne_stain_id": detail.nongyne_stain_id,
+        "case_type": "nongyne",
+        "outlab_run_id": detail.outlab_run_id,
+        "is_success": detail.is_success,
+        "remark": detail.remark,
+        "is_hosxp_keyed": bool(detail.is_hosxp_keyed),
+        "hosxp_keyed_at": detail.hosxp_keyed_at,
+        "received_at": detail.received_at,
+        "received_by_id": detail.received_by_id,
+        "accession_no": accession_no,
+        "block_code": None,
+        "hn": case.hn if case else None,
+        "patient_name": (full_patient_name(case.patient) or None) if case else None,
+        "stain_order": stain_dict,
+    }
+
+
 def _recompute_outlab_run_status(db_run) -> None:
     """Derive run.status from each detail's received_at. Does not commit."""
     details = db_run.details
@@ -787,7 +885,8 @@ def _receive_outlab_run_details(db: Session, run_id: int, user_id: int, detail_i
     detail_ids are skipped silently.
     """
     db_run = db.query(SurgicalOutlabRun).options(
-        joinedload(SurgicalOutlabRun.details).joinedload(SurgicalOutlabRunDetail.stain_order)
+        joinedload(SurgicalOutlabRun.details).joinedload(SurgicalOutlabRunDetail.stain_order),
+        joinedload(SurgicalOutlabRun.details).joinedload(SurgicalOutlabRunDetail.nongyne_stain_order),
     ).filter(SurgicalOutlabRun.id == run_id).first()
     if not db_run:
         return None
@@ -802,9 +901,10 @@ def _receive_outlab_run_details(db: Session, run_id: int, user_id: int, detail_i
                 continue
             detail.received_at = now
             detail.received_by_id = user_id
-            if detail.stain_order and detail.stain_order.status == "sent":
-                detail.stain_order.status = "stained"
-                track_ready(detail.stain_order, at=now)
+            slide = detail.slide
+            if slide and slide.status == "sent":
+                slide.status = "stained"
+                track_ready(slide, at=now)
 
         _recompute_outlab_run_status(db_run)
         if db_run.status in ("partial", "received"):
@@ -877,9 +977,10 @@ def delete_outlab_run(db: Session, run_id: int) -> bool:
     try:
         # เปลี่ยนสถานะกลับเป็น pending สำหรับ stain orders เดิม
         for detail in db_run.details:
-            if detail.stain_order:
-                detail.stain_order.status = "pending"
-                track_ready(detail.stain_order)
+            slide = detail.slide
+            if slide:
+                slide.status = "pending"
+                track_ready(slide)
 
         db.delete(db_run)
         db.commit()

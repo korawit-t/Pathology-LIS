@@ -199,7 +199,7 @@ export const TodayPatientsTab: React.FC<TodayPatientsTabProps> = ({ refreshTrigg
                   title: "Block",
                   dataIndex: "block_code",
                   width: 80,
-                  render: (t) => <BlockTag text={t} />,
+                  render: (t, item: TodayPatientItem) => <BlockTag text={t} caseType={item.case_type} />,
                 },
                 {
                   title: "Stain",

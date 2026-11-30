@@ -26,6 +26,7 @@ interface HosxpKeyItem {
   hn: string;
   patient_name: string;
   block_code: string;
+  case_type?: string;
   stain_name: string;
   is_hosxp_keyed: boolean;
   hosxp_keyed_at?: string | null;
@@ -102,9 +103,12 @@ export const HosxpKeyTab: React.FC<HosxpKeyTabProps> = ({
       return {
         key: d.id,
         accession_no: d.accession_no || "-",
-        hn: caseInfo.hn || "-",
-        patient_name: caseInfo.patient_name || "-",
+        // resolveCaseInfo only finds surgical cases; a non-gyne row brings
+        // its own hn / patient_name from the outlab-runs response.
+        hn: caseInfo.hn || d.hn || "-",
+        patient_name: caseInfo.patient_name || d.patient_name || "-",
         block_code: d.block_code || "-",
+        case_type: d.case_type,
         stain_name: d.stain_order?.test?.name || "Unknown",
         is_hosxp_keyed: !!d.is_hosxp_keyed,
         hosxp_keyed_at: d.hosxp_keyed_at,
@@ -196,7 +200,7 @@ export const HosxpKeyTab: React.FC<HosxpKeyTabProps> = ({
       dataIndex: "block_code",
       key: "block_code",
       width: 80,
-      render: (text) => <BlockTag text={text} />,
+      render: (text, record) => <BlockTag text={text} caseType={record.case_type} />,
     },
     {
       title: "Stain",

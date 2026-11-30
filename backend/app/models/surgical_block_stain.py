@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Text, func
+from sqlalchemy import CheckConstraint, Column, Integer, String, Boolean, DateTime, ForeignKey, Text, func
 from sqlalchemy.orm import relationship
 from app.db.database import Base
 
@@ -197,7 +197,18 @@ class SurgicalOutlabRun(Base):
     received_by = relationship("User", foreign_keys=[received_by_id])
 
 class SurgicalOutlabRunDetail(Base):
+    """One slide in an outlab run. A run is one shipment to one external lab,
+    whatever the case type, so a slide is either a surgical block stain
+    (stain_id) or a non-gyne stain (nongyne_stain_id) — exactly one of them.
+    The table keeps its surgical_ name from before non-gyne slides went out."""
+
     __tablename__ = "surgical_outlab_run_details"
+    __table_args__ = (
+        CheckConstraint(
+            "(stain_id IS NULL) <> (nongyne_stain_id IS NULL)",
+            name="ck_outlab_detail_one_stain",
+        ),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     outlab_run_id = Column(
@@ -208,7 +219,13 @@ class SurgicalOutlabRunDetail(Base):
     stain_id = Column(
         Integer,
         ForeignKey("surgical_block_stains.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
+    )
+    nongyne_stain_id = Column(
+        Integer,
+        ForeignKey("nongyne_cyto_stains.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
     )
 
     is_success = Column(Boolean, default=True)
@@ -221,10 +238,22 @@ class SurgicalOutlabRunDetail(Base):
 
     outlab_run = relationship("SurgicalOutlabRun", back_populates="details")
     stain_order = relationship("SurgicalBlockStain")
+    nongyne_stain_order = relationship("NongyneCytologyStain")
     received_by = relationship("User", foreign_keys=[received_by_id])
 
     @property
+    def case_type(self) -> str:
+        return "nongyne" if self.nongyne_stain_id is not None else "surgical"
+
+    @property
+    def slide(self):
+        """The stain row this detail sent, whichever table it lives in."""
+        return self.stain_order if self.stain_id is not None else self.nongyne_stain_order
+
+    @property
     def accession_no(self):
+        if self.nongyne_stain_order and self.nongyne_stain_order.case:
+            return self.nongyne_stain_order.case.accession_no
         if (
             self.stain_order
             and self.stain_order.block

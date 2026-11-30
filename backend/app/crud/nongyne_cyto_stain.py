@@ -13,7 +13,9 @@ from app.models.system_setting import SystemSetting
 logger = logging.getLogger(__name__)
 from app.models.nongyne_cyto_stain import NongyneStainRun, NongyneStainRunDetail
 from app.models.nongyne_cyto_case import NongyneCytologyCase
+from app.models.patient import Patient
 from app.enums.case_states import NONGYNE_CLOSED
+from app.utils.patient_name import full_patient_name
 from fastapi import HTTPException
 
 
@@ -129,17 +131,72 @@ def get_pending_print_stains(db: Session):
 def get_registered_queue_stains(db: Session):
     """
     ดึงรายการสไลด์ลงทะเบียนใหม่ พร้อมข้อมูลชื่อการตรวจจาก Master Data
+
+    Only what this lab stains itself: an outlab test (is_external) is sent
+    out from the External Lab page instead (get_pending_outlab_stains), so
+    batching it here would record an in-house stain that never happened.
     """
     return (
         db.query(NongyneCytologyStain)
+        .join(AnatomicalPathologyTest, AnatomicalPathologyTest.id == NongyneCytologyStain.test_id)
         .options(
             joinedload(NongyneCytologyStain.case),
             joinedload(NongyneCytologyStain.test),
         )
-        .filter(NongyneCytologyStain.status == "pending")
+        .filter(
+            NongyneCytologyStain.status == "pending",
+            AnatomicalPathologyTest.is_external.isnot(True),
+        )
         .order_by(NongyneCytologyStain.created_at.asc())
         .all()
     )
+
+
+def get_pending_outlab_stains(db: Session) -> list[dict]:
+    """Non-gyne outlab slides waiting to be sent: the non-gyne half of the
+    External Lab "Send to Outlab" queue (the surgical half is
+    crud.surgical_block.list_blocks(has_pending_outlab=True)).
+
+    Patient, scheme and hospital come back on each row, since the frontend's
+    accession lookup (useCaseInfoByAccession) only knows surgical cases."""
+    stains = (
+        db.query(NongyneCytologyStain)
+        .join(AnatomicalPathologyTest, AnatomicalPathologyTest.id == NongyneCytologyStain.test_id)
+        .join(NongyneCytologyCase, NongyneCytologyCase.id == NongyneCytologyStain.case_id)
+        .options(
+            joinedload(NongyneCytologyStain.test),
+            joinedload(NongyneCytologyStain.case).joinedload(NongyneCytologyCase.patient).joinedload(Patient.title),
+            joinedload(NongyneCytologyStain.case).joinedload(NongyneCytologyCase.hospital),
+            joinedload(NongyneCytologyStain.case).joinedload(NongyneCytologyCase.medical_scheme),
+        )
+        .filter(
+            NongyneCytologyStain.status == "pending",
+            AnatomicalPathologyTest.is_external.is_(True),
+            NongyneCytologyCase.is_cancelled.isnot(True),
+        )
+        .order_by(NongyneCytologyStain.created_at.asc(), NongyneCytologyStain.id.asc())
+        .all()
+    )
+    rows = []
+    for s in stains:
+        case = s.case
+        patient = case.patient
+        rows.append({
+            "id": s.id,
+            "case_id": case.id,
+            "accession_no": case.accession_no,
+            "hn": case.hn,
+            "patient_name": full_patient_name(patient) or None,
+            "birth_date": patient.birth_date if patient else None,
+            "scheme": case.medical_scheme.name if case.medical_scheme else None,
+            "hospital": case.hospital.name if case.hospital else None,
+            "is_cell_block": bool(case.is_cell_block),
+            "slide_no": s.slide_no,
+            "status": s.status,
+            "created_at": s.created_at,
+            "test": s.test,
+        })
+    return rows
 
 
 def auto_create_default_stain(db: Session, case_id: int, count: int = 1):

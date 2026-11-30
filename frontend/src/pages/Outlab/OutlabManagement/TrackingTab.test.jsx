@@ -84,6 +84,31 @@ describe("TrackingTab", () => {
     );
   });
 
+  it("shows a non-gyne slide in a mixed run without a block, and receives it with the rest", async () => {
+    SurgicalBlockStainService.getOutlabRuns.mockResolvedValue([
+      makeRun({
+        details: [
+          { id: 100, case_type: "surgical", accession_no: "S26-00001", block_code: "A1", block_id: 5, received_at: null, stain_order: { test: { name: "HPV" } } },
+          { id: 102, case_type: "nongyne", accession_no: "N26-00007", block_code: null, block_id: null, received_at: null, stain_order: { test: { name: "CK7" } } },
+        ],
+      }),
+    ]);
+    SurgicalBlockStainService.receiveOutlabRunDetails.mockResolvedValue({});
+    render(<TrackingTab refreshTrigger={0} />);
+    await waitFor(() => expect(screen.getByText("OUT-001")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByText("OUT-001")); // expandRowByClick
+    expect(await screen.findByText("N26-00007")).toBeInTheDocument();
+    expect(screen.getByText("Non-gyne — CK7")).toBeInTheDocument();
+    expect(screen.getByText(/A1 — HPV/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+    fireEvent.click(screen.getByRole("button", { name: /Receive selected \(2\)/i }));
+    await waitFor(() =>
+      expect(SurgicalBlockStainService.receiveOutlabRunDetails).toHaveBeenCalledWith(1, expect.arrayContaining([100, 102])),
+    );
+  });
+
   it("shows an error and still refetches when receiving fails", async () => {
     SurgicalBlockStainService.getOutlabRuns.mockResolvedValue([makeRun()]);
     SurgicalBlockStainService.receiveOutlabRunDetails.mockRejectedValue(new Error("network error"));
