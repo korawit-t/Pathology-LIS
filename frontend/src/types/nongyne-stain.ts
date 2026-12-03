@@ -6,6 +6,7 @@ export interface APTestSimple {
   name: string;
   price_tier_1: number;
   category?: string;
+  is_external?: boolean | null;
 }
 
 export interface NongyneCytologyStain {

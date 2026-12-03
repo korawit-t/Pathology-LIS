@@ -59,6 +59,7 @@ import ConsultHistorySection from "../../components/InternalConsult/ConsultHisto
 import ConsultPdfPanel from "../../components/OutlabConsult/ConsultPdfPanel";
 import OutlabConsultRounds from "../../components/OutlabConsult/OutlabConsultRounds";
 import NongyneIHCResultPanel from "./components/NongyneIHCResultPanel";
+import { toStainOrderCaseInfo } from "./components/NongyneStainOrderPage";
 import NongyneCytologyImageCaptureModal from "./components/NongyneCytologyImageCaptureModal";
 import NongyneFinalizedResultCard from "./components/NongyneFinalizedResultCard";
 import NongyneCytologyImageGrid from "./components/NongyneCytologyImageGrid";
@@ -1053,6 +1054,7 @@ const NongyneDiagnosisEntryPage: React.FC<NongyneDiagnosisEntryPageProps> = (
                 <NongyneIHCResultPanel
                   caseId={Number(caseId)}
                   isLocked={isFormLocked}
+                  caseInfo={toStainOrderCaseInfo(caseData)}
                 />
               </StyledCard>
             )}

@@ -5,7 +5,6 @@ import {
   Form,
   Input,
   InputNumber,
-  Modal,
   Popover,
   Radio,
   Space,
@@ -16,7 +15,6 @@ import {
   message,
 } from "antd";
 import {
-  CheckOutlined,
   ExperimentOutlined,
   HolderOutlined,
   InsertRowBelowOutlined,
@@ -45,10 +43,13 @@ import {
 } from "../../../services/ihcService";
 import { useAuth } from "../../../hooks/useAuth";
 import UserService from "../../../services/userService";
-import AnatomicalPathologyTestService, {
-  AnatomicalPathologyTest,
-} from "../../../services/anatomicalTestService";
 import NongyneStainService from "../../../services/nongyneStainService";
+import type { NongyneCytologyStain } from "../../../types/nongyne-stain";
+import { isSpecialStainCategory } from "../../Stain/stainFilters";
+import NongyneStainOrderPage, {
+  NongyneStainOrderCaseInfo,
+  isNongyneOrderableTest,
+} from "./NongyneStainOrderPage";
 
 const { Text } = Typography;
 
@@ -57,7 +58,11 @@ const DEFAULT_PREFIX = "Immunohistochemical staining reveals:";
 interface NongyneIHCResultPanelProps {
   caseId: number;
   isLocked: boolean;
+  /** Header of the Stain Orders page and the stain-order notification. */
+  caseInfo?: NongyneStainOrderCaseInfo;
 }
+
+const ORDER_STATUS_COLOR: Record<string, string> = { pending: "orange", sent: "blue" };
 
 function generateIHCHtml(
   panel: NongyneIHCMarkerWithResult[],
@@ -215,6 +220,7 @@ const SortableMarkerRow: React.FC<SortableMarkerRowProps> = ({
 const NongyneIHCResultPanel: React.FC<NongyneIHCResultPanelProps> = ({
   caseId,
   isLocked,
+  caseInfo,
 }) => {
   const form = Form.useFormInstance();
   const { user, updateUser } = useAuth();
@@ -230,11 +236,11 @@ const NongyneIHCResultPanel: React.FC<NongyneIHCResultPanelProps> = ({
     | undefined;
   const numericTimers = useRef<Record<number, ReturnType<typeof setTimeout>>>({});
   const saveOrderTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [allIHCTests, setAllIHCTests] = useState<AnatomicalPathologyTest[]>([]);
-  const [addingMarker, setAddingMarker] = useState(false);
-  const [stagedTestIds, setStagedTestIds] = useState<Set<number>>(new Set());
-  const [ihcSearch, setIhcSearch] = useState("");
-  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [orderPageOpen, setOrderPageOpen] = useState(false);
+  // Special stains ordered from the Stain Orders page — they have no result
+  // row here, so they're listed under the header like the surgical block grid's
+  // "Special Stain / IHC" summary.
+  const [specialOrders, setSpecialOrders] = useState<NongyneCytologyStain[]>([]);
 
   const currentPrefix = user?.preferences?.ihc_text_prefix ?? DEFAULT_PREFIX;
   const currentLineFormat =
@@ -266,51 +272,21 @@ const NongyneIHCResultPanel: React.FC<NongyneIHCResultPanelProps> = ({
     } finally {
       setLoading(false);
     }
+    NongyneStainService.getByCaseId(caseId)
+      .then((stains) =>
+        setSpecialOrders(
+          stains
+            .filter((s) => isNongyneOrderableTest(s.test) && isSpecialStainCategory(s.test?.category))
+            .sort((a, b) => a.slide_no - b.slide_no),
+        ),
+      )
+      .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [caseId]);
 
   useEffect(() => {
     fetchPanel();
   }, [fetchPanel]);
-
-  useEffect(() => {
-    AnatomicalPathologyTestService.getAllTests()
-      .then((res) => setAllIHCTests(res.data.filter((t) => t.category === "IHC")))
-      .catch(() => {});
-  }, []);
-
-  const toggleStaged = (testId: number) => {
-    setStagedTestIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(testId)) next.delete(testId);
-      else next.add(testId);
-      return next;
-    });
-  };
-
-  const handleOrderMarkers = async () => {
-    if (stagedTestIds.size === 0) return;
-    setAddingMarker(true);
-    try {
-      const baseSlideNo = panel.length + 1;
-      await Promise.all(
-        [...stagedTestIds].map((testId, idx) =>
-          NongyneStainService.create({
-            case_id: caseId,
-            test_id: testId,
-            slide_no: baseSlideNo + idx,
-          }),
-        ),
-      );
-      setStagedTestIds(new Set());
-      setAddModalOpen(false);
-      await fetchPanel();
-    } catch {
-      message.error("Failed to add IHC markers");
-    } finally {
-      setAddingMarker(false);
-    }
-  };
 
   const persistOrder = (newOrder: number[]) => {
     if (saveOrderTimer.current) clearTimeout(saveOrderTimer.current);
@@ -467,13 +443,6 @@ const NongyneIHCResultPanel: React.FC<NongyneIHCResultPanelProps> = ({
     </div>
   );
 
-  const availableTests = allIHCTests.filter(
-    (t) => !panel.some((p) => p.ap_test_id === t.id),
-  );
-  const filteredAvailable = availableTests.filter((t) =>
-    t.name.toLowerCase().includes(ihcSearch.toLowerCase()),
-  );
-
   if (loading) return <Spin size="small" style={{ display: "block", marginTop: 8 }} />;
 
   return (
@@ -519,9 +488,9 @@ const NongyneIHCResultPanel: React.FC<NongyneIHCResultPanelProps> = ({
             <Button
               size="small"
               icon={<PlusOutlined />}
-              onClick={() => setAddModalOpen(true)}
+              onClick={() => setOrderPageOpen(true)}
             >
-              Add Marker
+              Order IHC / Stain
             </Button>
             <Tooltip title="Insert IHC results into Microscopic Description">
               <Button
@@ -545,6 +514,22 @@ const NongyneIHCResultPanel: React.FC<NongyneIHCResultPanelProps> = ({
         )}
       </div>
 
+      {specialOrders.length > 0 && (
+        <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 4, marginBottom: 12 }}>
+          <Text type="secondary" style={{ fontSize: 13, marginRight: 4 }}>Special Stain:</Text>
+          {specialOrders.map((s) => (
+            <Tooltip key={s.id} title={`Slide ${s.slide_no} | Status: ${s.status}`}>
+              <Tag
+                color={ORDER_STATUS_COLOR[s.status] ?? "green"}
+                style={{ fontSize: 13, margin: 0, borderRadius: 10, padding: "0 8px" }}
+              >
+                {s.test?.name}
+              </Tag>
+            </Tooltip>
+          ))}
+        </div>
+      )}
+
       {panel.length > 0 ? (
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
           <SortableContext items={panel.map((i) => i.ap_test_id)} strategy={verticalListSortingStrategy}>
@@ -565,134 +550,21 @@ const NongyneIHCResultPanel: React.FC<NongyneIHCResultPanelProps> = ({
       ) : (
         !isLocked && (
           <Text type="secondary" style={{ fontSize: 13 }}>
-            ยังไม่มี IHC marker — เพิ่มจากรายการด้านล่าง
+            ยังไม่มี IHC marker — กด Order IHC / Stain เพื่อสั่ง
           </Text>
         )
       )}
 
-      <Modal
-        open={addModalOpen}
-        title={
-          <Space>
-            <ExperimentOutlined style={{ color: "#722ed1" }} />
-            <span>Add IHC Marker</span>
-          </Space>
-        }
-        onCancel={() => {
-          setAddModalOpen(false);
-          setStagedTestIds(new Set());
-          setIhcSearch("");
+      <NongyneStainOrderPage
+        open={orderPageOpen}
+        caseId={caseId}
+        caseInfo={caseInfo}
+        onClose={() => {
+          setOrderPageOpen(false);
+          fetchPanel();
         }}
-        footer={
-          <Button
-            type="primary"
-            block
-            icon={<PlusOutlined />}
-            onClick={handleOrderMarkers}
-            loading={addingMarker}
-            disabled={stagedTestIds.size === 0}
-            style={{
-              background: stagedTestIds.size > 0 ? "#722ed1" : undefined,
-              border: "none",
-              fontWeight: 600,
-              height: 40,
-            }}
-          >
-            {stagedTestIds.size > 0
-              ? `Confirm — ${stagedTestIds.size} marker${stagedTestIds.size > 1 ? "s" : ""}`
-              : "เลือก marker เพื่อเพิ่ม"}
-          </Button>
-        }
-        width={480}
-        destroyOnClose
-      >
-        <Input
-          placeholder="Search IHC..."
-          allowClear
-          value={ihcSearch}
-          onChange={(e) => setIhcSearch(e.target.value)}
-          style={{ marginBottom: 8 }}
-        />
-        <div
-          style={{
-            height: 320,
-            overflowY: "auto",
-            border: "1px solid #f0f0f0",
-            borderRadius: 6,
-            padding: 4,
-          }}
-        >
-          {filteredAvailable.length > 0 ? (
-            filteredAvailable.map((test) => {
-              const isStaged = stagedTestIds.has(test.id);
-              return (
-                <div
-                  key={test.id}
-                  onClick={() => toggleStaged(test.id)}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    padding: "7px 10px",
-                    marginBottom: 2,
-                    borderRadius: 6,
-                    cursor: "pointer",
-                    background: isStaged ? "#f0e6ff" : "transparent",
-                    border: isStaged ? "1px solid #d3adf7" : "1px solid transparent",
-                    transition: "background 0.15s",
-                  }}
-                >
-                  <Space size={8}>
-                    {isStaged ? (
-                      <CheckOutlined style={{ color: "#722ed1", fontSize: 12 }} />
-                    ) : (
-                      <PlusOutlined style={{ fontSize: 12, color: "#bfbfbf" }} />
-                    )}
-                    <Text style={{ fontSize: 13 }}>{test.name}</Text>
-                  </Space>
-                </div>
-              );
-            })
-          ) : (
-            <Text
-              type="secondary"
-              style={{ padding: "16px 8px", display: "block", fontSize: 13, textAlign: "center" }}
-            >
-              {availableTests.length === 0 ? "ไม่มี IHC marker เพิ่มเติม" : "No results."}
-            </Text>
-          )}
-        </div>
-
-        {stagedTestIds.size > 0 && (
-          <div
-            style={{
-              background: "#f9f0ff",
-              border: "1px dashed #d3adf7",
-              borderRadius: 8,
-              padding: "8px 10px",
-              marginTop: 10,
-              display: "flex",
-              flexWrap: "wrap",
-              gap: 6,
-              alignItems: "center",
-            }}
-          >
-            <Text style={{ fontSize: 12, color: "#722ed1", fontWeight: 600 }}>เพิ่ม:</Text>
-            {allIHCTests
-              .filter((t) => stagedTestIds.has(t.id))
-              .map((test) => (
-                <Tag
-                  key={test.id}
-                  color="purple"
-                  closable
-                  onClose={() => toggleStaged(test.id)}
-                  style={{ fontSize: 13, borderRadius: 10 }}
-                >
-                  {test.name}
-                </Tag>
-              ))}
-          </div>
-        )}
-      </Modal>
+        onChanged={fetchPanel}
+      />
     </section>
   );
 };
