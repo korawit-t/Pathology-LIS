@@ -9,6 +9,8 @@ class APTestSimple(BaseModel):
     name: str
     price_tier_1: float
     category: Optional[str] = None
+    # Sent to an outside lab — the OUTLAB tag on the Stain Orders page
+    is_external: Optional[bool] = None
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -25,7 +25,8 @@ from app.schemas.nongyne_cyto_stain import (
     NongyneStainRunResponse,
     NongyneStainRunListResponse,
 )
-from app.dependencies.auth import get_current_user
+from app.core.roles import CAN_WRITE_NONGYNE_CYTO_REPORT
+from app.dependencies.auth import assert_hospital_scoped_access, get_current_user
 from app.models.user import User
 from app.crud.organization import resolve_lab_short_name
 
@@ -90,6 +91,31 @@ def update_stain_status(
     if not stain:
         raise HTTPException(status_code=404, detail="Stain not found")
     return stain
+
+
+@router.delete(
+    "/{stain_id}",
+    status_code=204,
+    dependencies=[Depends(CAN_WRITE_NONGYNE_CYTO_REPORT)],
+)
+def delete_pending_stain(
+    stain_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Remove an IHC / special stain order that hasn't been started (the
+    non-gyne Stain Orders page). The refusals are in
+    crud.nongyne_cyto_stain.delete_pending_stain."""
+    stain = db.get(NongyneCytologyStain, stain_id)
+    if not stain:
+        raise HTTPException(status_code=404, detail="Stain not found")
+    case = db.get(NongyneCytologyCase, stain.case_id)
+    assert_hospital_scoped_access(current_user, case.hospital_id if case else None)
+    try:
+        crud.delete_pending_stain(db, stain_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return Response(status_code=204)
 
 
 # 🚩 6. ยืนยันการส่งย้อมแบบกลุ่ม (Create Batch Run)

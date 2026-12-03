@@ -183,3 +183,130 @@ class TestCreateRunAndPrintStickers:
 
         assert r.status_code == 200
         assert captured["print_data"][0]["hospital_code"] == "HOSP-B"
+
+
+class TestDeletePendingStain:
+    """DELETE /nongyne-stains/{id} — the non-gyne Stain Orders page takes back
+    an order nobody has started on (crud.nongyne_cyto_stain.delete_pending_stain)."""
+
+    def _order(self, db, client, admin_user, category="IHC", name="CK7"):
+        registrar, _ = admin_user
+        case = make_bare_nongyne_case(db, registrar_id=registrar.id)
+        test = make_anatomical_pathology_test(db, category=category, name=name)
+        stain = client.post(
+            "/nongyne-stains", json={"case_id": case.id, "test_id": test.id, "slide_no": 2}
+        ).json()
+        return case, test, stain
+
+    def test_removes_a_pending_order(self, db, pathologist_client, admin_user):
+        case, _, stain = self._order(db, pathologist_client, admin_user)
+
+        r = pathologist_client.delete(f"/nongyne-stains/{stain['id']}")
+
+        assert r.status_code == 204
+        left = pathologist_client.get(f"/nongyne-stains/case/{case.id}").json()
+        assert all(s["id"] != stain["id"] for s in left)
+
+    def test_missing_stain_is_404(self, pathologist_client):
+        assert pathologist_client.delete("/nongyne-stains/999999").status_code == 404
+
+    def test_refuses_a_slide_past_pending(self, db, pathologist_client, admin_user):
+        _, _, stain = self._order(db, pathologist_client, admin_user)
+        pathologist_client.patch(f"/nongyne-stains/{stain['id']}", json={"status": "stained"})
+
+        r = pathologist_client.delete(f"/nongyne-stains/{stain['id']}")
+
+        assert r.status_code == 400
+        assert "only a pending order" in r.json()["detail"]
+
+    def test_refuses_a_pending_slide_already_in_a_stain_run(self, db, pathologist_client, admin_user):
+        from app.models.nongyne_cyto_stain import NongyneStainRun, NongyneStainRunDetail
+        import uuid
+
+        _, _, stain = self._order(db, pathologist_client, admin_user)
+        run = NongyneStainRun(run_no=f"NR-{uuid.uuid4().hex[:10]}", stainer_id="ST-1")
+        db.add(run)
+        db.flush()
+        db.add(NongyneStainRunDetail(stain_run_id=run.id, stain_id=stain["id"]))
+        db.commit()
+
+        r = pathologist_client.delete(f"/nongyne-stains/{stain['id']}")
+
+        assert r.status_code == 400
+        assert "run" in r.json()["detail"]
+
+    def test_refuses_a_pending_slide_on_an_outlab_run(self, db, pathologist_client, admin_user):
+        from app.models.surgical_block_stain import SurgicalOutlabRun, SurgicalOutlabRunDetail
+        import uuid
+
+        _, _, stain = self._order(db, pathologist_client, admin_user)
+        run = SurgicalOutlabRun(run_no=f"OR-{uuid.uuid4().hex[:10]}", destination_lab="Ref Lab")
+        db.add(run)
+        db.flush()
+        db.add(SurgicalOutlabRunDetail(outlab_run_id=run.id, nongyne_stain_id=stain["id"]))
+        db.commit()
+
+        r = pathologist_client.delete(f"/nongyne-stains/{stain['id']}")
+
+        assert r.status_code == 400
+
+    def test_refuses_while_the_marker_has_a_result(self, db, pathologist_client, admin_user):
+        case, test, stain = self._order(db, pathologist_client, admin_user)
+        pathologist_client.put(
+            "/ihc/nongyne-results",
+            json={"case_id": case.id, "ap_test_id": test.id, "selected_option": "positive"},
+        )
+
+        r = pathologist_client.delete(f"/nongyne-stains/{stain['id']}")
+
+        assert r.status_code == 400
+        assert "clear the result first" in r.json()["detail"]
+
+    def test_an_emptied_result_goes_with_the_slide(self, db, pathologist_client, admin_user):
+        from app.models.nongyne_ihc_result import NongyneIHCResult
+
+        case, test, stain = self._order(db, pathologist_client, admin_user)
+        pathologist_client.put(
+            "/ihc/nongyne-results",
+            json={"case_id": case.id, "ap_test_id": test.id, "selected_option": None},
+        )
+
+        r = pathologist_client.delete(f"/nongyne-stains/{stain['id']}")
+
+        assert r.status_code == 204
+        db.expire_all()
+        assert db.query(NongyneIHCResult).filter_by(case_id=case.id, ap_test_id=test.id).first() is None
+
+    def test_a_second_slide_of_the_marker_keeps_its_result(self, db, pathologist_client, admin_user):
+        from app.models.nongyne_ihc_result import NongyneIHCResult
+
+        case, test, stain = self._order(db, pathologist_client, admin_user)
+        pathologist_client.post(
+            "/nongyne-stains", json={"case_id": case.id, "test_id": test.id, "slide_no": 3}
+        )
+        pathologist_client.put(
+            "/ihc/nongyne-results",
+            json={"case_id": case.id, "ap_test_id": test.id, "selected_option": "positive"},
+        )
+
+        r = pathologist_client.delete(f"/nongyne-stains/{stain['id']}")
+
+        assert r.status_code == 204
+        db.expire_all()
+        kept = db.query(NongyneIHCResult).filter_by(case_id=case.id, ap_test_id=test.id).first()
+        assert kept is not None and kept.selected_option == "positive"
+
+    def test_a_role_without_nongyne_report_write_is_refused(self, db, pathologist_client, staff_client, admin_user):
+        _, _, stain = self._order(db, pathologist_client, admin_user)
+
+        assert staff_client.delete(f"/nongyne-stains/{stain['id']}").status_code == 403
+
+    def test_case_stains_carry_is_external(self, db, pathologist_client, admin_user):
+        registrar, _ = admin_user
+        case = make_bare_nongyne_case(db, registrar_id=registrar.id)
+        test = make_anatomical_pathology_test(db, category="IHC", name="TTF-1", is_external=True)
+        pathologist_client.post("/nongyne-stains", json={"case_id": case.id, "test_id": test.id, "slide_no": 2})
+
+        rows = pathologist_client.get(f"/nongyne-stains/case/{case.id}").json()
+
+        assert rows[0]["test"]["is_external"] is True

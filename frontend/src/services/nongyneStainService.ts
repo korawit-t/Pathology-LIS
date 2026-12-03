@@ -51,6 +51,15 @@ const NongyneStainService = {
   },
 
   /**
+   * Remove an order nobody has started on (Stain Orders page). The backend
+   * refuses with 400 once the slide is stained / sent / in a run, or while
+   * the marker has an IHC result — the reason is in response.data.detail.
+   */
+  delete: async (stainId: number): Promise<void> => {
+    await api.delete(`/nongyne-stains/${stainId}`);
+  },
+
+  /**
    * ดึงรายการสไลด์ที่ "เพิ่งลงทะเบียน" เพื่อนำมาจัด Batch ย้อม
    */
   getRegisteredQueue: async (): Promise<NongyneCytologyStain[]> => {

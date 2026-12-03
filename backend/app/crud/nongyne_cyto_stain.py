@@ -13,6 +13,8 @@ from app.models.system_setting import SystemSetting
 logger = logging.getLogger(__name__)
 from app.models.nongyne_cyto_stain import NongyneStainRun, NongyneStainRunDetail
 from app.models.nongyne_cyto_case import NongyneCytologyCase
+from app.models.nongyne_ihc_result import NongyneIHCResult
+from app.models.surgical_block_stain import SurgicalOutlabRunDetail
 from app.models.patient import Patient
 from app.enums.case_states import NONGYNE_CLOSED
 from app.utils.patient_name import full_patient_name
@@ -25,6 +27,58 @@ def create_stain(db: Session, obj_in: NongyneStainCreate):
     db.commit()
     db.refresh(db_obj)
     return db_obj
+
+
+def delete_pending_stain(db: Session, stain_id: int) -> bool:
+    """Take back a stain order nobody has started on: the delete on the
+    non-gyne Stain Orders page, as the surgical page offers for its block
+    stains. Returns False when there is no such stain.
+
+    Raises ValueError once work on the slide has begun: it is past pending,
+    or sits in a stain run or an outlab run. Also while the case holds an IHC
+    result for the marker and this is its last slide of it: the IHC panel
+    lists its markers from the slides, so the result would only drop out of
+    sight. An empty result row (an option clicked on, then off) goes with
+    the slide.
+    """
+    stain = db.get(NongyneCytologyStain, stain_id)
+    if not stain:
+        return False
+
+    test_name = stain.test.name if stain.test else "This slide"
+    if stain.status != "pending":
+        raise ValueError(f"{test_name} is already {stain.status}; only a pending order can be removed.")
+    in_stain_run = db.query(NongyneStainRunDetail.id).filter(NongyneStainRunDetail.stain_id == stain_id).first()
+    in_outlab_run = (
+        db.query(SurgicalOutlabRunDetail.id).filter(SurgicalOutlabRunDetail.nongyne_stain_id == stain_id).first()
+    )
+    if in_stain_run or in_outlab_run:
+        raise ValueError(f"{test_name} is already in a stain or outlab run; it can't be removed.")
+
+    result = None
+    other_slide_of_marker = (
+        db.query(NongyneCytologyStain.id)
+        .filter(
+            NongyneCytologyStain.case_id == stain.case_id,
+            NongyneCytologyStain.test_id == stain.test_id,
+            NongyneCytologyStain.id != stain_id,
+        )
+        .first()
+    )
+    if not other_slide_of_marker:
+        result = (
+            db.query(NongyneIHCResult)
+            .filter(NongyneIHCResult.case_id == stain.case_id, NongyneIHCResult.ap_test_id == stain.test_id)
+            .first()
+        )
+        if result and (result.selected_option or result.numeric_value is not None or result.note):
+            raise ValueError(f"{test_name} already has an IHC result recorded; clear the result first.")
+
+    if result:
+        db.delete(result)
+    db.delete(stain)
+    db.commit()
+    return True
 
 
 def get_stains_by_case(db: Session, case_id: int):
