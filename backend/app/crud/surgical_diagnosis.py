@@ -317,6 +317,21 @@ def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_
 
         current_order = max_order + 1 if last_signed_diag else max_order
 
+        # A report after a signed one carries only the specimens ticked "Update
+        # Diagnosis"; an unticked one keeps its earlier diagnosis and gets no row
+        # in this round. The first report always covers every specimen.
+        updated_diagnoses = {
+            spec_id: diag_data
+            for spec_id, diag_data in data.diagnoses.items()
+            if current_order == 1 or diag_data.is_active
+        }
+        if data.diagnosis_mode == "individual" and data.diagnoses and not updated_diagnoses:
+            raise HTTPException(
+                status_code=422,
+                detail="Tick Update Diagnosis on at least one specimen: "
+                       "a new report needs a diagnosis to report.",
+            )
+
         # --- 3. Cleanup Drafts ของ Order นี้ (ทำเล่มใหม่ต้องล้างไส้ในเก่า) ---
         db.query(SurgicalDiagnosis).filter(
             SurgicalDiagnosis.case_id == data.case_id,
@@ -347,7 +362,7 @@ def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_
                 ),
             )
             # เก็บ Micro รายชิ้น
-            for spec_id, diag_data in data.diagnoses.items():
+            for spec_id, diag_data in updated_diagnoses.items():
                 create_diagnosis(
                     db,
                     SurgicalDiagnosisCreate(
@@ -362,7 +377,7 @@ def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_
                 )
         else:
             # Individual Mode
-            for spec_id, diag_data in data.diagnoses.items():
+            for spec_id, diag_data in updated_diagnoses.items():
                 create_diagnosis(
                     db,
                     SurgicalDiagnosisCreate(
