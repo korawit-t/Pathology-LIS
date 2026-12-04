@@ -133,7 +133,7 @@ const SurgicalReportForm: React.FC<Props> = ({
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
 
 const handleOpenFinalizeModal = async () => {
-    await handleSave();
+    if (!(await handleSave())) return;
 
     // An out-lab consult round carries its diagnosis in the uploaded consult PDF,
     // and the editor is read-only for the whole round — so the empty-diagnosis
@@ -406,8 +406,10 @@ const handleOpenFinalizeModal = async () => {
   }, [completedCasePopupOpen, isHistoryOpen, surgicalCase?.id, historyRefreshKey]);
 
   // ── Unified save (used by toolbar, auto-save, and keyboard shortcut) ──
-  const handleSave = useCallback(async () => {
-    if (isFinalizeLocked) return;
+  // Resolves false only when the hook refused the save (it has said why), so
+  // Save & Leave and Sign-off stay on the page.
+  const handleSave = useCallback(async (): Promise<boolean> => {
+    if (isFinalizeLocked) return true;
     try {
       if (diagnosisMode === "individual") await handleSaveAsIndividualDraft();
       else if (diagnosisMode === "integrated")
@@ -416,8 +418,10 @@ const handleOpenFinalizeModal = async () => {
       // Only mark saved on actual success — errors in the hooks show their own toast
       setLastSavedAt(new Date());
       setIsDirty(false);
+      return true;
     } catch {
       // hook already showed message.error; do not clear dirty / lastSavedAt
+      return false;
     }
   }, [
     isFinalizeLocked,
@@ -559,8 +563,7 @@ const handleOpenFinalizeModal = async () => {
       okText: "Save & Leave",
       cancelText: "Stay",
       onOk: async () => {
-        await handleSave();
-        onBack();
+        if (await handleSave()) onBack();
       },
       onCancel: () => {},
       footer: (_, { OkBtn, CancelBtn }) => (

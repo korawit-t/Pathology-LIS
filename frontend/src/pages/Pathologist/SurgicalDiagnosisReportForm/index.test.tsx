@@ -1,6 +1,6 @@
 import React from "react";
-import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
-import { Form, Input } from "antd";
+import { render, screen, fireEvent, act, waitFor, within } from "@testing-library/react";
+import { Form, Input, Modal } from "antd";
 import SurgicalReportForm from "./index";
 import UserService from "../../../services/userService";
 import SurgicalCaseService from "../../../services/surgicalCaseService";
@@ -76,7 +76,14 @@ vi.mock("./components/WsiSlidesSection", () => ({ default: trivialMock("mock-wsi
 vi.mock("./components/MicroscopicImageCaptureModal", () => ({ default: trivialMock("mock-micro-capture") }));
 vi.mock("../../../components/ReportPreviewModal", () => ({ default: trivialMock("mock-report-preview") }));
 vi.mock("./components/IntegratedCaseDiagnosisEditor", () => ({ default: trivialMock("mock-integrated-editor") }));
-vi.mock("./components/SurgicalReportToolbar", () => ({ default: trivialMock("mock-toolbar") }));
+vi.mock("./components/SurgicalReportToolbar", () => ({
+  default: ({ onBack, onSignOff }: { onBack: () => void; onSignOff: () => void }) => (
+    <div data-testid="mock-toolbar">
+      <button onClick={onBack}>toolbar-back</button>
+      <button onClick={onSignOff}>toolbar-sign-off</button>
+    </div>
+  ),
+}));
 vi.mock("./components/ReportHistorySection", () => ({ default: trivialMock("mock-report-history") }));
 vi.mock("./components/PathologistDiagnosisManager", () => ({ default: trivialMock("mock-pathologist-manager") }));
 vi.mock("./components/ReportMasterControl", () => ({ default: trivialMock("mock-report-master-control") }));
@@ -152,6 +159,9 @@ const baseProps = {
 beforeEach(() => {
   vi.clearAllMocks();
   mockUseSurgicalReport.mockReturnValue(makeHookReturn());
+  // Modal.confirm roots outlive the test that opened them.
+  Modal.destroyAll();
+  document.querySelectorAll(".ant-modal-root, .ant-modal-wrap").forEach((n) => n.remove());
 });
 
 describe("SurgicalDiagnosisReportForm/index", () => {
@@ -279,5 +289,78 @@ describe("SurgicalDiagnosisReportForm/index", () => {
     });
     expect(handleSaveAsIndividualDraft).not.toHaveBeenCalled();
     vi.useRealTimers();
+  });
+
+  // The hook rejects a save it refused (a new report with no specimen ticked
+  // "Update Diagnosis") after saying why.
+  const refusedSave = () => vi.fn().mockRejectedValue(new Error("refused"));
+
+  // Modal.confirm renders on its own root; wait for the one dialog that says
+  // `text` (antd prints a confirm's title twice, so text queries are ambiguous).
+  const findConfirm = (text: string) =>
+    waitFor(() => {
+      const found = Array.from(document.querySelectorAll(".ant-modal-confirm")).filter((el) =>
+        (el.textContent || "").includes(text),
+      );
+      if (found.length !== 1) throw new Error(`expected 1 confirm, saw ${found.length}`);
+      return found[0] as HTMLElement;
+    });
+
+  const confirmShowing = (text: string) =>
+    Array.from(document.querySelectorAll(".ant-modal-confirm")).some((el) =>
+      (el.textContent || "").includes(text),
+    );
+
+  it("goes on to the sign-off checks after a save", async () => {
+    render(<SurgicalReportForm {...baseProps} />);
+
+    fireEvent.click(screen.getByText("toolbar-sign-off"));
+
+    expect(await findConfirm("Diagnosis is incomplete")).toBeInTheDocument();
+  });
+
+  it("stops before sign-off when the save is refused", async () => {
+    const handleSaveAsIndividualDraft = refusedSave();
+    mockUseSurgicalReport.mockReturnValue(makeHookReturn({ handleSaveAsIndividualDraft }));
+    render(<SurgicalReportForm {...baseProps} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByText("toolbar-sign-off"));
+    });
+    // Long enough for a confirm to have rendered had one been opened.
+    await new Promise((r) => setTimeout(r, 100));
+
+    expect(handleSaveAsIndividualDraft).toHaveBeenCalled();
+    expect(confirmShowing("Diagnosis is incomplete")).toBe(false);
+    expect(screen.queryByTestId("mock-finalize-report")).not.toBeInTheDocument();
+  });
+
+  it("stays on the page when Save & Leave's save is refused", async () => {
+    const handleSaveAsIndividualDraft = refusedSave();
+    mockUseSurgicalReport.mockReturnValue(makeHookReturn({ handleSaveAsIndividualDraft }));
+    render(<SurgicalReportForm {...baseProps} />);
+    fireEvent.change(screen.getByTestId("clinical-input"), { target: { value: "dirty" } });
+
+    fireEvent.click(screen.getByText("toolbar-back"));
+    const confirm = await findConfirm("You have unsaved changes.");
+    await act(async () => {
+      fireEvent.click(within(confirm).getByText("Save & Leave"));
+    });
+
+    expect(handleSaveAsIndividualDraft).toHaveBeenCalled();
+    expect(baseProps.onBack).not.toHaveBeenCalled();
+  });
+
+  it("leaves after Save & Leave saves", async () => {
+    render(<SurgicalReportForm {...baseProps} />);
+    fireEvent.change(screen.getByTestId("clinical-input"), { target: { value: "dirty" } });
+
+    fireEvent.click(screen.getByText("toolbar-back"));
+    const confirm = await findConfirm("You have unsaved changes.");
+    await act(async () => {
+      fireEvent.click(within(confirm).getByText("Save & Leave"));
+    });
+
+    await waitFor(() => expect(baseProps.onBack).toHaveBeenCalled());
   });
 });

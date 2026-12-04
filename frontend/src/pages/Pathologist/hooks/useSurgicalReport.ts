@@ -185,6 +185,23 @@ export const useSurgicalReport = (
         gross_descriptions: {},
       };
 
+      // A report after a signed one saves only the specimens ticked "Update
+      // Diagnosis". Once it has been saved, a specimen with no row in it was
+      // left unticked; before that, every specimen starts ticked.
+      const roundSaved =
+        effectiveOrder > 1 &&
+        allFetchedDiags.some(
+          (d: SurgicalDiagnosis) => d.diagnosis_order === effectiveOrder,
+        );
+      const isUpdatedThisRound = (specId: number) =>
+        !roundSaved ||
+        allFetchedDiags.some(
+          (d: SurgicalDiagnosis) =>
+            d.surgical_specimen_id === specId &&
+            d.diagnosis_level === "SPECIMEN" &&
+            d.diagnosis_order === effectiveOrder,
+        );
+
       // จัดการข้อมูลรายชิ้น
       if (caseData.specimens) {
         caseData.specimens.forEach((spec: SurgicalSpecimen) => {
@@ -202,7 +219,7 @@ export const useSurgicalReport = (
           if (latestSpecDiag) {
             masterValues.diagnoses[spec.id] = {
               ...latestSpecDiag,
-              is_active: true,
+              is_active: isUpdatedThisRound(spec.id),
               // 🚩 3. ในโหมด Individual เราก็ใช้ Signers ชุดเดียวกันจาก Report
               pathologists: currentSigners,
             };
@@ -255,9 +272,28 @@ export const useSurgicalReport = (
     setViewMode("edit");
   };
 
+  // In Individual mode a report after a signed one is made of the specimens
+  // ticked "Update Diagnosis", so one with none ticked has nothing to report
+  // (the server refuses it too). Throws so the caller doesn't mark it saved.
+  const refuseIfNoSpecimenTicked = () => {
+    const specimens = surgicalCase?.specimens ?? [];
+    if (!hasOriginalSigned || specimens.length === 0) return;
+    const noneTicked = specimens.every(
+      (spec) => form.getFieldValue(["diagnoses", spec.id, "is_active"]) === false,
+    );
+    if (noneTicked) {
+      message.warning({
+        content: "Tick Update Diagnosis on at least one specimen before saving the new report.",
+        key: "save-draft",
+      });
+      throw new Error("No specimen ticked Update Diagnosis");
+    }
+  };
+
   // --- 1. สำหรับกดปุ่ม Individual ---
   const handleSaveAsIndividualDraft = async () => {
     if (!surgicalCase?.id || !surgicalCase.specimens) return;
+    refuseIfNoSpecimenTicked();
 
     // เช็คว่าปัจจุบันเป็นโหมดรวม (Integrated/Clean) หรือไม่
     const isCurrentlyCombined =

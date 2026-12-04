@@ -343,6 +343,28 @@ def _get_microscopic_summary(order_groups):
     return "<br/>".join(micro_texts)
 
 
+def _unchanged_specimen_diags(order_groups: dict, order: int, round_diags: list) -> list:
+    """A report after a signed one holds only the specimens ticked "Update
+    Diagnosis"; the others keep their earlier diagnosis. A report that shows the
+    latest round alone still has to list them, so take each one from the newest
+    earlier round that reported it. An integrated round reported every specimen
+    in one case-level text, which can't be split back out, so the search stops
+    there rather than reach past it to a diagnosis it replaced."""
+    present = {d.surgical_specimen_id for d in round_diags}
+    carried: dict = {}
+    for earlier in sorted((o for o in order_groups if o < order), reverse=True):
+        rows = order_groups[earlier]
+        if any(str(d.diagnosis_level).endswith("CASE") for d in rows):
+            break
+        for d in rows:
+            sid = d.surgical_specimen_id
+            if sid is None or sid in present or sid in carried:
+                continue
+            if (d.diagnosis or "").strip():
+                carried[sid] = d
+    return list(carried.values())
+
+
 def _get_diagnosis_html_summary(
     db: Session,
     db_case,
@@ -390,8 +412,17 @@ def _get_diagnosis_html_summary(
         if not diags_in_order:
             continue
 
-        first_diag = diags_in_order[0]
-        all_types = [d.entry_type for d in diags_in_order if d.entry_type]
+        # The round's own rows set its heading; rows carried in from earlier
+        # rounds are only listed under it.
+        round_diags = diags_in_order
+        if round_mode == "individual" and not is_cumulative:
+            diags_in_order = sorted(
+                round_diags + _unchanged_specimen_diags(order_groups, order, round_diags),
+                key=lambda x: label_sort_key(x.specimen.specimen_label if x.specimen else ""),
+            )
+
+        first_diag = round_diags[0]
+        all_types = [d.entry_type for d in round_diags if d.entry_type]
         entry_label = round_label(all_types)
 
         diag_texts.append(
@@ -452,7 +483,7 @@ def _get_diagnosis_html_summary(
                 f"<div style='margin-bottom: 8px; line-height: 1.4;'><b style='display: inline;'>{spec_display}</b><span>{sep}{clean_diag}</span></div>"
             )
 
-            if d.comment:
+            if d.comment and d.diagnosis_order == order:
                 comment_label = (
                     "Integrated"
                     if round_mode == "integrated"
