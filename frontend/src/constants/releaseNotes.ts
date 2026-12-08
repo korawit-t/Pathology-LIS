@@ -22,6 +22,33 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "3.4.0",
+    date: "2026-12-08",
+    summary:
+      "IHC ของเคส non-gyne ที่ส่งแล็บนอกเดินผ่านเมนู Outlab เหมือนสไลด์ surgical แล้ว (Send & Track ส่งรวมรอบเดียวกับ block surgical ได้, รับผลและคีย์ HOSxP แบบเดียวกัน และเวลาที่อยู่แล็บนอกแสดงในหน้า Non-Gyne IHC TAT) และสั่ง IHC / special stain ของ non-gyne จากหน้า Stain Orders เต็มจอแบบเดียวกับ surgical นอกจากนี้ การเอาติ๊ก Update Diagnosis ออกในรายงานรอบใหม่มีผลจริง ปุ่มรูปภาพตอนทำ addendum ใช้ได้ก่อนกดบันทึก และหน้าจัดเก็บจำรายการที่ติ๊กไว้ข้ามหน้าตาราง",
+    upgrade: [
+      "backup ฐานข้อมูลก่อนอัปเกรด: มี migration ใหม่หนึ่งตัว (5146facba40b) ให้รายการในรอบส่ง outlab ชี้ไปที่สไลด์ non-gyne ได้",
+      "ก่อนอัปเกรด ให้นับ IHC non-gyne ที่เป็น test ส่งนอกและยังค้างสถานะ pending: หลังอัปเกรดรายการเหล่านี้จะไปโผล่ใน Outlab → Send & Track ทันที บางรายการอาจส่งไปนานแล้วโดยไม่มีบันทึก ตกลงกับแล็บก่อนว่าจะจัดการตัวที่ส่งไปแล้วอย่างไร จะได้ไม่ส่งซ้ำ (SQL สำหรับนับอยู่ใน CHANGELOG 3.4.0)",
+      "แจ้งแล็บ: IHC non-gyne ที่ส่งนอกไม่อยู่ใน Non-Gyne → Staining Batch แล้ว ให้ส่งจาก Outlab → Send & Track โดยคนเดียวกับที่ส่งสไลด์ surgical",
+      "แจ้งพยาธิแพทย์: สั่ง IHC / special stain ของ non-gyne จากหน้า Stain Orders ใหม่ (มี panel และป้าย OUTLAB) และลบรายการที่ยัง pending ได้ในหน้านั้น",
+      "แจ้งพยาธิแพทย์: ในรายงานรอบที่เพิ่มหลังรายงานที่ sign แล้ว ถ้าเอาติ๊ก Update Diagnosis ของ specimen ออก specimen นั้นจะไม่อยู่ในรอบนี้และคง diagnosis เดิมไว้ รายงานแบบแสดงเฉพาะรอบล่าสุดจะแสดง diagnosis เดิมนั้น และในโหมด individual ต้องติ๊กไว้อย่างน้อยหนึ่ง specimen",
+      "เครื่องที่ไม่ได้ใช้ Docker: แพ็กเกจ Python และ npm เปลี่ยน (อัปเดตความปลอดภัย) ให้รัน pip install -r requirements.txt ใน backend และ build frontend ใหม่ (Docker ใช้ up -d --build ทำให้ทั้งสองอย่าง)",
+    ],
+    added: [
+      "IHC non-gyne ที่ส่งนอกผ่านเมนู Outlab: Send & Track (รอบเดียวกันมีทั้ง block surgical และเคส non-gyne ได้), Tracking / Receive, By Case, HOSxP Key, Today's Patients และใบนำส่ง",
+      "หน้า sign-off ของ non-gyne และหน้า Non-Gyne IHC TAT แสดงขั้นตอนที่อยู่แล็บนอก",
+      "หน้า Stain Orders เต็มจอสำหรับ IHC และ special stain ของ non-gyne แบบเดียวกับ surgical: แท็บรายการ test, panel, ป้าย OUTLAB และราคา, รายการที่สั่งแล้วพร้อมปุ่มลบรายการที่ยัง pending",
+    ],
+    fixed: [
+      "เอาติ๊ก Update Diagnosis ออกในรายงานรอบใหม่แล้ว specimen นั้นไม่ถูกบันทึกซ้ำด้วยข้อความเดิมอีก (เดิมยังบันทึกซ้ำและติ๊กกลับเองเมื่อโหลดหน้าใหม่) และรายงานแบบแสดงเฉพาะรอบล่าสุดแสดง diagnosis เดิมของ specimen ที่ไม่ได้อยู่ในรอบ",
+      "ตอนทำ addendum ระบบบันทึก draft ให้ก่อนแก้รูปครั้งแรก อัปโหลด แก้ ซ่อน หรือลบรูป micro จึงไม่ error 423 จนกว่าจะกดบันทึกอีก, ปุ่มซ่อน/แสดงรูป gross ถูกปิดเมื่อเคสล็อก และลบรูป micro ไม่ได้จะบอกเหตุผล",
+      "สไลด์ IHC ใหม่ของ non-gyne ใช้เลขต่อจากสไลด์สุดท้ายของเคส (เดิมใช้จำนวน marker + 1 ซึ่งอาจซ้ำเลขสไลด์ routine)",
+      "IHC non-gyne ที่ส่งนอกไม่ค้างใน Staining Batch แล้ว (เดิมถ้าจัดเข้า batch จะบันทึกว่าย้อมในแล็บทั้งที่ไม่ได้ย้อม)",
+      "หน้า Specimen Storage และ Slide Storage (รอทำลาย) จำรายการที่ติ๊กไว้เมื่อเปลี่ยนหน้าตารางหรือค้นหา และหน้ายืนยันทำลายสไลด์แสดงตรงกับสไลด์ที่จะทำลายจริง",
+      "อัปเดตแพ็กเกจเพื่อความปลอดภัย: dnspython, mako, dompurify, react-router, cross-spawn, minimatch",
+    ],
+  },
+  {
     version: "3.3.0",
     date: "2026-11-14",
     summary:

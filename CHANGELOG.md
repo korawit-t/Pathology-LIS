@@ -19,6 +19,71 @@ before the server starts.
 Entries below are the `feat:` and `fix:` commits of each release. Commits
 touching only tests or CI are left out.
 
+## [3.4.0] — 2026-12-08
+
+Non-gyne IHC that goes to an outside lab now travels through **Outlab** like
+surgical slides. It is listed in Send & Track and can share a run with
+surgical blocks. It is received and keyed into HOSxP the same way, and its
+time at the outlab shows on the Non-Gyne IHC TAT dashboard. Non-gyne IHC and
+special stains are now ordered from a full-screen Stain Orders page laid out
+like the surgical one.
+
+Also: unticking "Update Diagnosis" in a report added after a signed one now
+really leaves that specimen out of the round, an addendum's image buttons
+work before the first save, and ticked rows survive paging on the storage
+pages.
+
+### Upgrade notes
+
+Nothing to run by hand: `alembic upgrade head` applies the one new migration
+(`5146facba40b`, which lets an outlab run line point at a non-gyne slide).
+Worth doing:
+
+- **Back up the database first.**
+- **Count the non-gyne outlab IHC still pending before you deploy.** Every
+  non-gyne IHC ordered as an outlab test that is still `pending` moves into
+  Outlab → Send & Track as soon as this ships, and some may have been sent
+  long ago without any record. Count them and agree with the lab what to do
+  with the ones already sent, so nothing goes out twice:
+
+  ```sql
+  SELECT s.status, c.status AS case_status, count(*)
+  FROM nongyne_cyto_stains s
+  JOIN anatomical_pathology_tests t ON t.id = s.test_id
+  JOIN nongyne_cytology_cases c ON c.id = s.case_id
+  WHERE t.is_external IS TRUE GROUP BY 1, 2 ORDER BY 1, 2;
+  ```
+
+- **Tell the lab** that non-gyne outlab IHC no longer appears in Non-Gyne →
+  Staining Batch. It is sent from Outlab → Send & Track, by the same people
+  who send surgical slides.
+- **Tell the pathologists:**
+  - Non-gyne IHC and special stains are ordered from the new Stain Orders
+    page, with panels and the OUTLAB tag. A pending order can be deleted
+    there.
+  - In a report added after a signed one, unticking **Update Diagnosis**
+    leaves that specimen out of the round. It keeps its earlier diagnosis,
+    and a report that shows the latest round only lists it with that earlier
+    diagnosis. In individual mode at least one specimen has to stay ticked.
+- **Without Docker:** Python and npm packages changed (security updates). Run
+  `pip install -r requirements.txt` in `backend/` and rebuild the frontend.
+  Docker's `up -d --build` does both.
+
+### Added
+
+- **outlab** — non-gyne outlab IHC goes through Outlab: Send & Track (one run can mix surgical blocks and non-gyne cases), Tracking / Receive, By Case, HOSxP Key, Today's Patients and the dispatch sheet
+- **outlab** — the non-gyne sign-off page and the Non-Gyne IHC TAT dashboard show the outlab stage
+- **nongyne** — full-screen Stain Orders page for IHC and special stains, like surgical: test tabs, panels, OUTLAB tags and prices, and current orders with delete for pending ones
+
+### Fixed
+
+- **surgical** — unticking "Update Diagnosis" in a report added after a signed one leaves the specimen out of the round; it used to be saved again with its old text and ticked itself on reload. A report that shows the latest round only lists left-out specimens with their earlier diagnosis
+- **report-images** — in Addendum mode the form saves a draft before the first image change, so micro image upload, edit, hide and delete no longer fail with 423 until Save is pressed; the gross show/hide toggle is disabled on a locked case, and a refused micro delete says why
+- **nongyne** — new IHC slides are numbered after the case's last slide (the marker count + 1 could repeat a routine slide's number)
+- **outlab** — non-gyne outlab IHC no longer sits in Staining Batch, where batching it recorded an in-house stain that never happened
+- **storage** — ticked cases and slides survive paging and search on Specimen Storage and Slide Storage (รอทำลาย), and the slide disposal confirmation lists exactly the slides it disposes of
+- **deps** — security updates: dnspython 2.9.2 (CVE-2026-128089), mako 1.4.3, dompurify 3.5.1, react-router 7.18.7, cross-spawn 7.1.2, minimatch 11.0.10
+
 ## [3.3.0] — 2026-11-14
 
 A case can now go to an out-lab consult more than once. Each round is its
@@ -573,3 +638,4 @@ Initial public release.
 [3.1.1]: https://github.com/korawit-t/Pathology-LIS/releases/tag/v3.1.1
 [3.2.0]: https://github.com/korawit-t/Pathology-LIS/releases/tag/v3.2.0
 [3.3.0]: https://github.com/korawit-t/Pathology-LIS/releases/tag/v3.3.0
+[3.4.0]: https://github.com/korawit-t/Pathology-LIS/releases/tag/v3.4.0
