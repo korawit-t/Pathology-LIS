@@ -1,4 +1,7 @@
-import "@testing-library/jest-dom";
+// The /vitest entry registers the matchers on Vitest's expect and adds their
+// types to Vitest's Assertion. The bare "@testing-library/jest-dom" entry only
+// types them on the jest namespace, which Vitest 5 no longer reads.
+import "@testing-library/jest-dom/vitest";
 import { message, Modal } from "antd";
 
 // antd's static message API mounts a single module-level React root the
