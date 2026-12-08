@@ -45,6 +45,7 @@ interface SurgicalDiagnosisEditorProps {
   onOpenMicroCapture?: (specimenId: number) => void;
   onEditMicroImage: (image: MicroscopicImage) => void;
   onRefreshMicroImages?: () => void;
+  ensureImageEditable?: () => Promise<boolean>;
   hideDiagnosisOnly?: boolean;
   showAIGenerate?: boolean;
   onAIGenerate?: () => void;
@@ -61,6 +62,7 @@ const SurgicalDiagnosisEditor: React.FC<SurgicalDiagnosisEditorProps> = ({
   onOpenMicroCapture,
   onEditMicroImage,
   onRefreshMicroImages,
+  ensureImageEditable,
   showAIGenerate = false,
   onAIGenerate,
   isAIGenerating = false,
@@ -305,6 +307,7 @@ const SurgicalDiagnosisEditor: React.FC<SurgicalDiagnosisEditorProps> = ({
                               }
                               onEditImage={onEditMicroImage}
                               onRefresh={onRefreshMicroImages}
+                              ensureImageEditable={ensureImageEditable}
                             />
                           </div>
                         ),

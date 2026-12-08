@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { FormInstance, message, Form, Modal } from "antd";
 import SurgicalDiagnosisService from "../../../services/surgicalDiagnosisService";
 import SurgicalSpecimenService from "../../../services/surgicalSpecimenService";
@@ -10,6 +10,7 @@ import { SurgicalReport } from "../../../types/surgicalReport";
 import SurgicalReportService from "../../../services/surgicalReportService";
 import SystemSettingService from "../../../services/systemSettingService";
 import { prepareBulkSavePayload } from "../utils/prepareBulkSavePayload";
+import { needsAddendumDraft } from "../utils/addendumDraft";
 import { User } from "../../../types/user";
 import { SystemSetting } from "../../../types/system";
 import dayjs from "dayjs";
@@ -520,6 +521,38 @@ export const useSurgicalReport = (
     return false;
   })();
 
+  // Images live outside the form, so on a signed-out case nothing tells the
+  // server an addendum is open until a draft row exists — and until then it
+  // answers every image change with 423. Saving the form once as a draft, as
+  // the Save button would, creates that row. The promise is shared so a second
+  // image action made while it runs waits for this save instead of starting one.
+  const addendumDraftSave = useRef<Promise<boolean> | null>(null);
+
+  const ensureAddendumDraft = (): Promise<boolean> => {
+    if (!surgicalCase || !needsAddendumDraft(surgicalCase.status, isAwaitingApproval, allDiagnoses)) {
+      return Promise.resolve(true);
+    }
+    addendumDraftSave.current ??= (async () => {
+      try {
+        await SurgicalDiagnosisService.bulkSaveDraft(
+          prepareBulkSavePayload({ form, surgicalCase, diagnosisMode, user }) as unknown as Record<string, unknown>,
+        );
+        message.success({ content: "บันทึกร่าง Addendum แล้ว", key: "save-draft", duration: 2 });
+        await fetchData();
+        return true;
+      } catch (error) {
+        // The service rethrows the server's detail as a plain string.
+        message.error(
+          `บันทึกร่าง Addendum ไม่สำเร็จ จึงยังแก้รูปไม่ได้${typeof error === "string" ? `: ${error}` : ""}`,
+        );
+        return false;
+      } finally {
+        addendumDraftSave.current = null;
+      }
+    })();
+    return addendumDraftSave.current;
+  };
+
   return {
     loading,
     pdfUrl,
@@ -545,5 +578,6 @@ export const useSurgicalReport = (
     handlePreviewPDF,
     refresh: fetchData,
     handleCompleteWorkflow,
+    ensureAddendumDraft,
   };
 };

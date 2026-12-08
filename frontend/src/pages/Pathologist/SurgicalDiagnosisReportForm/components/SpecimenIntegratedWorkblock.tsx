@@ -40,6 +40,7 @@ import { useTheme } from "../../../../contexts/ThemeContext";
 import GrossImageService from "../../../../services/grossImageService";
 import { API_BASE_URL } from "../../../../services/httpClient";
 import logger from "../../../../utils/logger";
+import { getErrorDetail } from "../../../../utils/errorHandler";
 import SecureImage from "../../../../components/SecureImage";
 import { SurgicalCase, SurgicalSpecimen } from "../../../../types/surgical";
 import type { User } from "../../../../types/user";
@@ -58,6 +59,8 @@ interface SpecimenIntegratedWorkblockProps {
   onOpenMicroCapture: (specimenId: number) => void;
   onEditMicroImage: (image: MicroscopicImage) => void;
   onRefreshMicroImages: () => void;
+  /** Runs before any image change; false means don't make it (already explained). */
+  ensureImageEditable?: () => Promise<boolean>;
   hideDiagnosisEditor?: boolean;
   isLast?: boolean;
   showAIGenerate?: boolean;
@@ -98,7 +101,9 @@ const SpecimenGrossImagesTab: React.FC<{
   images: GrossImage[];
   loading: boolean;
   setImages: React.Dispatch<React.SetStateAction<GrossImage[]>>;
-}> = ({ images, loading, setImages }) => {
+  isLocked: boolean;
+  ensureImageEditable?: () => Promise<boolean>;
+}> = ({ images, loading, setImages, isLocked, ensureImageEditable }) => {
   if (loading) return <div style={{ textAlign: "center", padding: 20 }}><Spin /></div>;
   if (!images.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No gross images" style={{ margin: "20px 0" }} />;
 
@@ -127,12 +132,16 @@ const SpecimenGrossImagesTab: React.FC<{
                 checkedChildren="SHOW"
                 unCheckedChildren="HIDE"
                 checked={img.show_in_report !== false}
+                // The server refuses this on a locked case (423), like every
+                // other image change — the micro gallery already hides its toggle.
+                disabled={isLocked}
                 onChange={async (checked) => {
                   try {
+                    if (ensureImageEditable && !(await ensureImageEditable())) return;
                     await GrossImageService.updateImage(img.id, { show_in_report: checked });
                     setImages(prev => prev.map(i => i.id === img.id ? { ...i, show_in_report: checked } : i));
                   } catch (err) {
-                    message.error("Save failed");
+                    message.error(getErrorDetail(err) ?? "Save failed");
                   }
                 }}
               />
@@ -156,6 +165,7 @@ const SpecimenIntegratedWorkblock: React.FC<
   onOpenMicroCapture,
   onEditMicroImage,
   onRefreshMicroImages,
+  ensureImageEditable,
   hideDiagnosisEditor,
   isLast,
   showAIGenerate,
@@ -361,6 +371,7 @@ const SpecimenIntegratedWorkblock: React.FC<
                   onOpenMicroCapture={onOpenMicroCapture}
                   onEditMicroImage={onEditMicroImage}
                   onRefreshMicroImages={onRefreshMicroImages}
+                  ensureImageEditable={ensureImageEditable}
                   hideDiagnosisOnly={hideDiagnosisEditor}
                   showAIGenerate={showAIGenerate}
                   onAIGenerate={onAIGenerate}
@@ -431,6 +442,8 @@ const SpecimenIntegratedWorkblock: React.FC<
                                 images={grossImages}
                                 loading={grossImagesLoading}
                                 setImages={setGrossImages}
+                                isLocked={isLocked}
+                                ensureImageEditable={ensureImageEditable}
                               />
                             ),
                           },

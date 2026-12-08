@@ -18,6 +18,7 @@ import {
 import { MicroscopicImage } from "../../../../types/image";
 import MicroscopicImageService from "../../../../services/microscopicImageService";
 import logger from "../../../../utils/logger";
+import { getErrorDetail } from "../../../../utils/errorHandler";
 import { useSecureSrc } from "../../../../components/SecureImage";
 
 const { Text } = Typography;
@@ -29,10 +30,11 @@ interface ImageItemProps {
   onEdit?: (img: MicroscopicImage) => void;
   onDelete: (id: number) => void;
   onRefresh?: () => void;
+  ensureImageEditable?: () => Promise<boolean>;
 }
 
 const MicroscopicImageItem: React.FC<ImageItemProps> = ({
-  img, isLocked, deletingId, onEdit, onDelete, onRefresh,
+  img, isLocked, deletingId, onEdit, onDelete, onRefresh, ensureImageEditable,
 }) => {
   const blobSrc = useSecureSrc(MicroscopicImageService.getSecureImageUrl(img.image_url));
 
@@ -69,10 +71,11 @@ const MicroscopicImageItem: React.FC<ImageItemProps> = ({
             checked={img.show_in_report !== false}
             onChange={async (checked) => {
               try {
+                if (ensureImageEditable && !(await ensureImageEditable())) return;
                 await MicroscopicImageService.updateImage(img.id, { show_in_report: checked });
                 if (onRefresh) onRefresh();
-              } catch {
-                message.error("Save failed");
+              } catch (error) {
+                message.error(getErrorDetail(error) ?? "Save failed");
               }
             }}
           />
@@ -98,6 +101,8 @@ interface MicroscopicImageGalleryProps {
   onRefresh?: () => void;
   onOpenCapture?: () => void;
   onEditImage?: (image: MicroscopicImage) => void;
+  /** Runs before any image change; false means don't make it (already explained). */
+  ensureImageEditable?: () => Promise<boolean>;
 }
 
 const MicroscopicImageGallery: React.FC<MicroscopicImageGalleryProps> = ({
@@ -107,6 +112,7 @@ const MicroscopicImageGallery: React.FC<MicroscopicImageGalleryProps> = ({
   onRefresh,
   onOpenCapture,
   onEditImage,
+  ensureImageEditable,
 }) => {
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
@@ -129,9 +135,13 @@ const MicroscopicImageGallery: React.FC<MicroscopicImageGalleryProps> = ({
   const handleDelete = async (id: number) => {
     setDeletingId(id);
     try {
+      if (ensureImageEditable && !(await ensureImageEditable())) return;
       await MicroscopicImageService.deleteImage(id);
       if (onRefresh) onRefresh();
     } catch (error) {
+      // Was log-only, so a refused delete (423 on a locked case) left the
+      // image in place without a word.
+      message.error(getErrorDetail(error) ?? "Delete failed");
       logger.error("Delete failed", error);
     } finally {
       setDeletingId(null);
@@ -186,6 +196,7 @@ const MicroscopicImageGallery: React.FC<MicroscopicImageGalleryProps> = ({
                 onEdit={onEditImage}
                 onDelete={handleDelete}
                 onRefresh={onRefresh}
+                ensureImageEditable={ensureImageEditable}
               />
             ))}
           </div>

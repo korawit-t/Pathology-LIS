@@ -41,14 +41,18 @@ const makeImage = (id: number): GrossImage => ({
   show_in_report: true,
 });
 
-const renderWorkblock = () =>
+const renderWorkblock = ({
+  isLocked = false,
+  ensureImageEditable,
+}: { isLocked?: boolean; ensureImageEditable?: () => Promise<boolean> } = {}) =>
   render(
     <ThemeProvider>
       <Form>
         <SpecimenIntegratedWorkblock
           specimen={specimen}
           surgicalCase={surgicalCase}
-          isLocked={false}
+          isLocked={isLocked}
+          ensureImageEditable={ensureImageEditable}
           hasOriginalSigned={false}
           pathologists={[]}
           microImages={[]}
@@ -108,5 +112,32 @@ describe("SpecimenIntegratedWorkblock — gross images tab", () => {
       expect(document.querySelector(".ant-image-preview")).toBeInTheDocument(),
     );
     expect(document.querySelector(".ant-image-preview img")).toHaveAttribute("src", "blob:fake-1");
+  });
+
+  it("locks the show-in-report toggle on a locked case, like the micro gallery", async () => {
+    mockGetImages.mockResolvedValue([makeImage(1)]);
+    renderWorkblock({ isLocked: true });
+
+    await waitFor(() =>
+      expect(grossImagesTab().querySelector(".ant-badge")).toHaveTextContent("1"),
+    );
+    fireEvent.click(screen.getByText("GROSS IMAGES"));
+
+    expect(await screen.findByRole("switch")).toBeDisabled();
+  });
+
+  it("saves the addendum draft before toggling show-in-report, and stops if it can't", async () => {
+    mockGetImages.mockResolvedValue([makeImage(1)]);
+    const ensure = vi.fn().mockResolvedValue(false);
+    renderWorkblock({ ensureImageEditable: ensure });
+
+    await waitFor(() =>
+      expect(grossImagesTab().querySelector(".ant-badge")).toHaveTextContent("1"),
+    );
+    fireEvent.click(screen.getByText("GROSS IMAGES"));
+    fireEvent.click(await screen.findByRole("switch"));
+
+    await waitFor(() => expect(ensure).toHaveBeenCalled());
+    expect(GrossImageService.updateImage).not.toHaveBeenCalled();
   });
 });

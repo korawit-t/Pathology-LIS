@@ -340,6 +340,7 @@ const handleOpenFinalizeModal = async () => {
     refresh,
     handleCompleteWorkflow,
     setSurgicalCase,
+    ensureAddendumDraft,
   } = useSurgicalReport(caseId, user, form);
 
   const pathologistOptions = useMemo(
@@ -617,12 +618,22 @@ const handleOpenFinalizeModal = async () => {
     fetchMicroImages();
   };
 
-  const handleOpenMicroCapture = (specimenId: number) => {
+  // Runs before any image change. Only an addendum may open a draft on a
+  // signed-out case — outside one the image controls are read-only, and a
+  // stray click must not start an addendum.
+  const ensureImageEditable = () =>
+    isAddendumMode ? ensureAddendumDraft() : Promise.resolve(true);
+
+  // Saved on opening the capture modal rather than on upload, so a failed
+  // save shows before the pathologist has captured anything to lose.
+  const handleOpenMicroCapture = async (specimenId: number) => {
+    if (!(await ensureImageEditable())) return;
     setTargetSpecimenId(specimenId);
     setIsMicroModalOpen(true);
   };
 
-  const handleEditMicroImage = (image: MicroscopicImage) => {
+  const handleEditMicroImage = async (image: MicroscopicImage) => {
+    if (!(await ensureImageEditable())) return;
     setEditingImage(image);
     setTargetSpecimenId(image.specimen_id);
     setIsMicroModalOpen(true);
@@ -952,6 +963,7 @@ const handleOpenFinalizeModal = async () => {
                           onOpenMicroCapture={handleOpenMicroCapture}
                           onEditMicroImage={handleEditMicroImage}
                           onRefreshMicroImages={fetchMicroImages}
+                          ensureImageEditable={ensureImageEditable}
                           hideDiagnosisEditor={
                             diagnosisMode === "integrated" ||
                             diagnosisMode === "clean"
