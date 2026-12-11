@@ -27,7 +27,14 @@ class SlideStorageRun(Base):
     discard_by_id  = Column(Integer, ForeignKey("users.id"), nullable=True)
 
     # Relationship
-    details    = relationship("SlideStorageDetail", back_populates="run", cascade="all, delete-orphan")
+    # Filing order: without it an edited batch comes back in whatever order
+    # Postgres returns rows after the UPDATE.
+    details    = relationship(
+        "SlideStorageDetail",
+        back_populates="run",
+        cascade="all, delete-orphan",
+        order_by="SlideStorageDetail.id",
+    )
     operator   = relationship("User", foreign_keys=[user_id])
     discard_by = relationship("User", foreign_keys=[discard_by_id])
 

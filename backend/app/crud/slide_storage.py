@@ -1,7 +1,8 @@
+from fastapi import HTTPException
 from sqlalchemy.orm import Session, joinedload, contains_eager
 from sqlalchemy import desc, not_, select, or_, func
 from app.models.slide_storage import SlideStorageRun, SlideStorageDetail
-from app.schemas.slide_storage import SlideStorageRunCreateBatch
+from app.schemas.slide_storage import SlideStorageRunCreateBatch, SlideStorageRunUpdate
 from app.models.surgical_block_stain import SurgicalBlockStain
 from app.models.surgical_block import SurgicalBlock
 from app.models.surgical_specimen import SurgicalSpecimen
@@ -519,6 +520,132 @@ def dispose_slide_runs(db: Session, run_ids: list, user_id: int):
     )
     db.commit()
     return db.query(SlideStorageRun).filter(SlideStorageRun.id.in_(run_ids)).all()
+
+def _stain_link(stain_category: Optional[str]):
+    """Which of the three stain FKs a batch of this category fills, and the
+    model it points at. Mirrors create_slide_storage_run_batch."""
+    if stain_category == "Gyne":
+        return "gyne_stain_id", GyneCytologyStain
+    if stain_category == "NonGyne":
+        return "nongyne_stain_id", NongyneCytologyStain
+    return "stain_id", SurgicalBlockStain
+
+
+def _clean_text(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    value = value.strip()
+    return value or None
+
+
+def update_slide_storage_run(db: Session, run_id: int, obj_in: SlideStorageRunUpdate):
+    """Edit a batch that is already stored: its remark, each slide's location
+    and remark, slides filed late, and slides filed by mistake (which go back
+    to the pending queue). Returns None when the batch does not exist.
+
+    The run row is locked so two people editing one batch cannot interleave.
+    Who changed what is kept by the audit listener, as for every other row."""
+    run = (
+        db.query(SlideStorageRun)
+        .filter(SlideStorageRun.id == run_id)
+        .with_for_update()
+        .first()
+    )
+    if not run:
+        return None
+    if run.discard_status:
+        raise HTTPException(
+            status_code=409,
+            detail="รอบการจัดเก็บนี้ถูกทำลายแล้ว แก้ไขไม่ได้",
+        )
+
+    details_by_id = {d.id: d for d in run.details}
+    edit_ids = [d.id for d in obj_in.details]
+    remove_ids = set(obj_in.remove_detail_ids)
+
+    not_in_run = (set(edit_ids) | remove_ids) - details_by_id.keys()
+    if not_in_run:
+        raise HTTPException(
+            status_code=400,
+            detail=f"สไลด์ (detail id {sorted(not_in_run)}) ไม่ได้อยู่ในรอบการจัดเก็บนี้",
+        )
+    if len(set(edit_ids)) != len(edit_ids) or set(edit_ids) & remove_ids:
+        raise HTTPException(
+            status_code=400,
+            detail="สไลด์แต่ละแผ่นแก้ไขหรือถอนออกได้ครั้งเดียวต่อการบันทึก",
+        )
+    if any(details_by_id[i].discard_status for i in set(edit_ids) | remove_ids):
+        raise HTTPException(
+            status_code=409,
+            detail="สไลด์ที่ถูกทำลายแล้วแก้ไขหรือถอนออกไม่ได้",
+        )
+
+    fk_name, stain_model = _stain_link(run.stain_category)
+    fk_col = getattr(SlideStorageDetail, fk_name)
+    add_ids = [item.stain_id for item in obj_in.add_items]
+    if len(set(add_ids)) != len(add_ids):
+        raise HTTPException(status_code=400, detail="มีสไลด์ซ้ำกันในรายการที่เพิ่ม")
+    if add_ids:
+        found = {
+            sid for (sid,) in db.query(stain_model.id).filter(stain_model.id.in_(add_ids))
+        }
+        missing = set(add_ids) - found
+        if missing:
+            raise HTTPException(
+                status_code=400,
+                detail=f"ไม่พบสไลด์ (stain id {sorted(missing)})",
+            )
+        # A slide lives in one storage row at a time. One being taken out of
+        # this batch in the same save is free to come back in.
+        stored = db.query(fk_col).filter(fk_col.in_(add_ids))
+        if remove_ids:
+            stored = stored.filter(~SlideStorageDetail.id.in_(remove_ids))
+        already = {sid for (sid,) in stored}
+        if already:
+            raise HTTPException(
+                status_code=409,
+                detail=f"สไลด์ (stain id {sorted(already)}) ถูกจัดเก็บไว้แล้ว",
+            )
+
+    if len(details_by_id) - len(remove_ids) + len(add_ids) == 0:
+        raise HTTPException(
+            status_code=400,
+            detail="รอบการจัดเก็บต้องมีสไลด์อย่างน้อย 1 แผ่น",
+        )
+
+    if "remark" in obj_in.model_fields_set:
+        run.remark = _clean_text(obj_in.remark)
+
+    for edit in obj_in.details:
+        detail = details_by_id[edit.id]
+        if "storage_location" in edit.model_fields_set:
+            detail.storage_location = _clean_text(edit.storage_location)
+        if "remark" in edit.model_fields_set:
+            detail.remark = _clean_text(edit.remark)
+
+    for detail_id in remove_ids:
+        # delete-orphan on the relationship turns this into a DELETE.
+        run.details.remove(details_by_id[detail_id])
+
+    now = local_now()
+    for item in obj_in.add_items:
+        run.details.append(
+            SlideStorageDetail(
+                **{fk_name: item.stain_id},
+                storage_location=_clean_text(item.storage_location),
+                remark=_clean_text(item.remark),
+                stored_at=now,
+            )
+        )
+
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.expire_all()
+    return get_slide_storage_run_detail(db, run_id=run_id)
+
 
 def delete_slide_storage_run(db: Session, run_id: int):
     db_obj = db.query(SlideStorageRun).filter(SlideStorageRun.id == run_id).first()

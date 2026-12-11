@@ -2,6 +2,7 @@ import React from "react";
 import { Table, Descriptions } from "antd";
 import dayjs from "dayjs";
 import type { SlideStorageRunResponse, SlideStorageDetailResponse } from "../../../../types/slideStorage";
+import { detailAccessionNo, detailSlideLabel } from "../../slideStorageUtils";
 
 interface SlideStorageDetailsProps {
   run: SlideStorageRunResponse | null;
@@ -38,28 +39,11 @@ const SlideStorageDetails: React.FC<SlideStorageDetailsProps> = ({ run }) => {
         columns={[
           {
             title: "Accession",
-            render: (_: unknown, r: SlideStorageDetailResponse) => {
-              if (r.gyne_stain) return r.gyne_stain.case?.accession_no || "-";
-              if (r.nongyne_stain) return r.nongyne_stain.case?.accession_no || "-";
-              return r.stain?.block?.specimen?.case?.accession_no || "-";
-            },
+            render: (_: unknown, r: SlideStorageDetailResponse) => detailAccessionNo(r),
           },
           {
             title: "Slide",
-            render: (_: unknown, r: SlideStorageDetailResponse) => {
-              if (r.gyne_stain) {
-                const testName = r.gyne_stain.test?.name || "Pap";
-                return `${testName} #${r.gyne_stain.slide_no}`;
-              }
-              if (r.nongyne_stain) {
-                const testName = r.nongyne_stain.test?.name || "H&E";
-                return `${testName} #${r.nongyne_stain.slide_no}`;
-              }
-              const blockCode = r.stain?.block?.block_code || "-";
-              const slideNo = r.stain?.slide_no || "";
-              const testName = r.stain?.test?.name || "H&E";
-              return `${blockCode} (Slide #${slideNo}) — ${testName}`;
-            },
+            render: (_: unknown, r: SlideStorageDetailResponse) => detailSlideLabel(r),
           },
           { title: "Location", dataIndex: "storage_location" },
           { title: "Remark", dataIndex: "remark" },

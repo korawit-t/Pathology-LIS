@@ -6,6 +6,7 @@ from app.db.database import get_db
 from app.crud import slide_storage as crud
 from app.schemas import slide_storage as schemas
 from app.dependencies.auth import get_current_user
+from app.core.roles import CAN_MANAGE_SLIDE_STORAGE
 from app.models.user import User
 
 router = APIRouter(
@@ -75,6 +76,22 @@ def read_slide_storage_run(
     ดึงรายละเอียดของรอบการจัดเก็บสไลด์
     """
     run = crud.get_slide_storage_run_detail(db, run_id=run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="ไม่พบข้อมูลรอบการจัดเก็บ")
+    return run
+
+@router.patch("/runs/{run_id}", response_model=schemas.SlideStorageRun)
+def update_slide_storage_run(
+    run_id: int,
+    payload: schemas.SlideStorageRunUpdate,
+    db: Session = Depends(get_db),
+    _: User = Depends(CAN_MANAGE_SLIDE_STORAGE),
+):
+    """
+    แก้ไขรอบการจัดเก็บที่เก็บไปแล้ว: หมายเหตุ ตำแหน่ง/หมายเหตุรายแผ่น
+    เพิ่มสไลด์ที่ยังไม่ถูกเก็บ และถอนสไลด์ที่เก็บผิดรอบกลับเข้าคิวรอจัดเก็บ
+    """
+    run = crud.update_slide_storage_run(db, run_id=run_id, obj_in=payload)
     if not run:
         raise HTTPException(status_code=404, detail="ไม่พบข้อมูลรอบการจัดเก็บ")
     return run

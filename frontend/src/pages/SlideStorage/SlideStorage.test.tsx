@@ -15,13 +15,39 @@ vi.mock("./SlideStorageList", () => ({
   default: ({
     stainCategory,
     onSelectRun,
+    onEditRun,
   }: {
     stainCategory: string;
     onSelectRun: (r: unknown) => void;
+    onEditRun?: (r: unknown) => void;
   }) => (
-    <button onClick={() => onSelectRun({ id: 9, run_no: `SST-${stainCategory}-9` })}>
-      pick-{stainCategory}
-    </button>
+    <>
+      <button onClick={() => onSelectRun({ id: 9, run_no: `SST-${stainCategory}-9` })}>
+        pick-{stainCategory}
+      </button>
+      <button onClick={() => onEditRun?.({ id: 9, run_no: `SST-${stainCategory}-9` })}>
+        edit-{stainCategory}
+      </button>
+    </>
+  ),
+}));
+vi.mock("./components/EditSlideStorageBatch", () => ({
+  default: ({
+    run,
+    onBack,
+    onSaved,
+  }: {
+    run: { id: number; run_no?: string };
+    onBack: () => void;
+    onSaved: (r: unknown) => void;
+  }) => (
+    <>
+      <span>editing-{run.run_no}</span>
+      <button onClick={() => onSaved({ id: run.id, run_no: "SST-EDITED", details: [] })}>
+        edit-save
+      </button>
+      <button onClick={onBack}>edit-cancel</button>
+    </>
   ),
 }));
 vi.mock("./components/CreateSlideStorageBatch", () => ({
@@ -121,6 +147,60 @@ describe("SlideStorage categories", () => {
     renderPage();
     fireEvent.click(screen.getByText(/Disposal/i));
     expect(await screen.findByText("slide-disposal-tab")).toBeInTheDocument();
+  });
+});
+
+describe("SlideStorage editing a stored batch", () => {
+  it("opens the edit screen from the batch details with a fresh copy", async () => {
+    renderPage();
+    fireEvent.click(screen.getByText("pick-HE"));
+    await screen.findByText("details-of-SST-FULL");
+
+    fireEvent.click(screen.getByRole("button", { name: /Edit/ }));
+
+    expect(await screen.findByText("editing-SST-FULL")).toBeInTheDocument();
+    expect(SlideStorageService.getRunDetails).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the saved batch afterwards", async () => {
+    renderPage();
+    fireEvent.click(screen.getByText("edit-HE"));
+    fireEvent.click(await screen.findByText("edit-save"));
+
+    expect(await screen.findByText("details-of-SST-EDITED")).toBeInTheDocument();
+    expect(await screen.findByText("Storage batch SST-EDITED updated")).toBeInTheDocument();
+  });
+
+  it("goes back to the list when editing started there", async () => {
+    renderPage();
+    fireEvent.click(screen.getByText("edit-HE"));
+    fireEvent.click(await screen.findByText("edit-cancel"));
+
+    expect(await screen.findByText("pick-HE")).toBeInTheDocument();
+  });
+
+  it("goes back to the details when editing started there", async () => {
+    renderPage();
+    fireEvent.click(screen.getByText("pick-HE"));
+    await screen.findByText("details-of-SST-FULL");
+    fireEvent.click(screen.getByRole("button", { name: /Edit/ }));
+    fireEvent.click(await screen.findByText("edit-cancel"));
+
+    expect(await screen.findByText("details-of-SST-FULL")).toBeInTheDocument();
+  });
+
+  it("does not offer to edit a disposed batch", async () => {
+    mocked(SlideStorageService.getRunDetails).mockResolvedValue({
+      id: 9,
+      run_no: "SST-FULL",
+      details: [],
+      discard_status: true,
+    });
+    renderPage();
+    fireEvent.click(screen.getByText("pick-HE"));
+    await screen.findByText("details-of-SST-FULL");
+
+    expect(screen.getByRole("button", { name: /Edit/ })).toBeDisabled();
   });
 });
 
