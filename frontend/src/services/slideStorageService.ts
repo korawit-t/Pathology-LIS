@@ -3,6 +3,7 @@ import {
   SlideStorageRunResponse,
   SlideStorageBatchPayload,
   SlideStorageDetailResponse,
+  SlideStorageRunUpdatePayload,
 } from "../types/slideStorage";
 
 const SlideStorageService = {
@@ -35,6 +36,17 @@ const SlideStorageService = {
 
   getRunDetails: async (runId: number): Promise<SlideStorageRunResponse> => {
     const res = await api.get<SlideStorageRunResponse>(`/slide-storage/runs/${runId}`);
+    return res.data;
+  },
+
+  updateRun: async (
+    runId: number,
+    payload: SlideStorageRunUpdatePayload,
+  ): Promise<SlideStorageRunResponse> => {
+    const res = await api.patch<SlideStorageRunResponse>(
+      `/slide-storage/runs/${runId}`,
+      payload,
+    );
     return res.data;
   },
 

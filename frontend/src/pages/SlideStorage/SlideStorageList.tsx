@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Table, Button, message, Space } from "antd";
-import { EyeOutlined } from "@ant-design/icons";
+import { EditOutlined, EyeOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
 import SlideStorageService from "../../services/slideStorageService";
 import type { SlideStorageRunResponse } from "../../types/slideStorage";
@@ -9,11 +9,13 @@ import { StainCategory } from "../../types/slideStorage";
 
 interface SlideStorageListProps {
   onSelectRun: (run: SlideStorageRunResponse) => void;
+  onEditRun?: (run: SlideStorageRunResponse) => void;
   stainCategory: StainCategory;
 }
 
 const SlideStorageList: React.FC<SlideStorageListProps> = ({
   onSelectRun,
+  onEditRun,
   stainCategory,
 }) => {
   const [runs, setRuns] = useState<SlideStorageRunResponse[]>([]);
@@ -64,6 +66,15 @@ const SlideStorageList: React.FC<SlideStorageListProps> = ({
           >
             ดูรายละเอียด
           </Button>
+          {onEditRun && !record.discard_status && (
+            <Button
+              type="link"
+              icon={<EditOutlined />}
+              onClick={() => onEditRun(record)}
+            >
+              แก้ไข
+            </Button>
+          )}
         </Space>
       ),
     },

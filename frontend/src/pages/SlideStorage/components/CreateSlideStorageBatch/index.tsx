@@ -11,7 +11,6 @@ import {
   Col,
   message,
   Modal,
-  Tag,
   Typography,
   Skeleton,
   Tooltip,
@@ -34,26 +33,14 @@ import {
   StainCategory,
   SlideStorageRunResponse,
 } from "../../../../types/slideStorage";
+import {
+  CATEGORY_LABEL,
+  PendingSlideMatch,
+  matchScannedSlide,
+} from "../../slideStorageUtils";
+import PendingSlidePickerModal from "../PendingSlidePickerModal";
 
 const { Text } = Typography;
-
-/** Scanners vary on case and on the separators they emit, and a hand-typed
- * accession no has its own spacing, so compare on letters and digits only. */
-const normalizeCode = (value: string): string =>
-  value.toUpperCase().replace(/[^A-Z0-9]/g, "");
-
-interface Candidate {
-  slide: PendingStorageSlideNode;
-  parentAcc: string;
-}
-
-const CATEGORY_LABEL: Record<StainCategory, string> = {
-  HE: "H&E",
-  Special: "Special Stain",
-  IHC: "IHC",
-  Gyne: "Gyne Cytology",
-  NonGyne: "Non-Gyne Cytology",
-};
 
 interface CreateSlideStorageBatchProps {
   onBack: () => void;
@@ -75,7 +62,6 @@ const CreateSlideStorageBatch: React.FC<CreateSlideStorageBatchProps> = ({
   const [batchLocation, setBatchLocation] = useState<string>("");
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [pendingData, setPendingData] = useState<PendingStorageSlideNode[]>([]);
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const inputRef = useRef<InputRef>(null);
 
   useEffect(() => {
@@ -98,85 +84,48 @@ const CreateSlideStorageBatch: React.FC<CreateSlideStorageBatchProps> = ({
 
   const handleScan = (e: React.FormEvent) => {
     e.preventDefault();
-    const scanned = normalizeCode(barcodeInput);
-    if (!scanned) return;
-
-    // A sticker's QR holds accession + block code run together, so it never
-    // appears inside the readable `code` label — match it against `barcodes`.
-    // Falling back to a prefix also lets staff type just an accession no.
-    const exact: Candidate[] = [];
-    const prefix: Candidate[] = [];
-
-    pendingData.forEach((specimen) => {
-      specimen.children?.forEach((slide) => {
-        const codes = (slide.barcodes ?? [slide.code]).map(normalizeCode);
-        if (codes.some((c) => c === scanned)) {
-          exact.push({ slide, parentAcc: specimen.code });
-        } else if (codes.some((c) => c.startsWith(scanned))) {
-          prefix.push({ slide, parentAcc: specimen.code });
-        }
-      });
-    });
-
-    const candidates = exact.length > 0 ? exact : prefix;
-
-    if (candidates.length === 0) {
-      message.error("Slide not found in pending storage queue");
-      setBarcodeInput("");
-      return;
-    }
-
-    // A full barcode is unique to one case; a short or partial one need not be,
-    // and filing a slide under the wrong case is worse than making staff pick.
-    const matchedCases = new Set(candidates.map((c) => c.parentAcc));
-    if (matchedCases.size > 1) {
-      message.warning(
-        `"${barcodeInput.trim()}" matches ${matchedCases.size} cases — scan the full barcode or use Manual Select`,
-      );
-      setBarcodeInput("");
-      return;
-    }
-
-    // One QR covers every slide cut from the same block, so a tech filing two
-    // stains of one block scans the same code twice — take the next one not on
-    // the list rather than refusing the second slide as a duplicate.
-    const next = candidates.find(
-      (c) => !scannedSlides.some((s) => s.id === c.slide.id),
+    const result = matchScannedSlide(
+      pendingData,
+      barcodeInput,
+      new Set(scannedSlides.map((s) => s.id)),
     );
+    if (!result) return;
+    setBarcodeInput("");
 
-    if (!next) {
+    if (result.status === "not_found") {
+      message.error("Slide not found in pending storage queue");
+      return;
+    }
+    if (result.status === "ambiguous") {
+      message.warning(
+        `"${barcodeInput.trim()}" matches ${result.caseCount} cases — scan the full barcode or use Manual Select`,
+      );
+      return;
+    }
+    if (result.status === "already_listed") {
       message.warning("This slide is already in the scan list");
-      setBarcodeInput("");
       return;
     }
 
+    const { slide, accessionNo } = result.match;
     const newEntry: ScannedStorageSlide = {
-      id: next.slide.id,
-      code: next.slide.code,
-      accession_no: next.parentAcc,
+      id: slide.id,
+      code: slide.code,
+      accession_no: accessionNo,
       scannedAt: dayjs().format("HH:mm:ss"),
       storage_location: batchLocation || undefined,
     };
 
     setScannedSlides((prev) => [newEntry, ...prev]);
-    setBarcodeInput("");
   };
 
-  const handleModalOk = () => {
-    const newlySelected: ScannedStorageSlide[] = [];
-
-    pendingData.forEach((specimen) => {
-      specimen.children?.forEach((slide) => {
-        if (selectedRowKeys.includes(slide.key)) {
-          newlySelected.push({
-            id: slide.id,
-            code: slide.code,
-            accession_no: specimen.code,
-            scannedAt: dayjs().format("HH:mm:ss"),
-          });
-        }
-      });
-    });
+  const handleModalAdd = (picked: PendingSlideMatch[]) => {
+    const newlySelected: ScannedStorageSlide[] = picked.map(({ slide, accessionNo }) => ({
+      id: slide.id,
+      code: slide.code,
+      accession_no: accessionNo,
+      scannedAt: dayjs().format("HH:mm:ss"),
+    }));
 
     setScannedSlides((prev) => {
       const existingIds = new Set(prev.map((item) => item.id));
@@ -192,7 +141,6 @@ const CreateSlideStorageBatch: React.FC<CreateSlideStorageBatchProps> = ({
     });
 
     setIsModalOpen(false);
-    setSelectedRowKeys([]);
   };
 
   const handleFinish = async () => {
@@ -380,55 +328,13 @@ const CreateSlideStorageBatch: React.FC<CreateSlideStorageBatchProps> = ({
         </Col>
       </Row>
 
-      <Modal
-        title="Select Slides to Store"
+      <PendingSlidePickerModal
         open={isModalOpen}
-        onOk={handleModalOk}
+        pendingData={pendingData}
+        categoryLabel={CATEGORY_LABEL[stainCategory]}
         onCancel={() => setIsModalOpen(false)}
-        width={800}
-        okText="Add Selected"
-      >
-        {pendingData.length === 0 ? (
-          <div
-            style={{ textAlign: "center", padding: "32px 0", color: "#8c8c8c" }}
-          >
-            No pending slides in category: {CATEGORY_LABEL[stainCategory]}
-          </div>
-        ) : (
-          <Table<PendingStorageSlideNode>
-            rowSelection={{
-              selectedRowKeys,
-              onChange: (keys) => setSelectedRowKeys(keys),
-              checkStrictly: false,
-            }}
-            columns={[
-              {
-                title: "Code",
-                dataIndex: "code",
-                render: (text: string, record: PendingStorageSlideNode) => (
-                  <Space>
-                    {record.isCase ? (
-                      <Tag color="purple">Case</Tag>
-                    ) : (
-                      <Tag color="green">Slide</Tag>
-                    )}
-                    <span
-                      style={{ fontWeight: record.isCase ? "bold" : "normal" }}
-                    >
-                      {text}
-                    </span>
-                  </Space>
-                ),
-              },
-            ]}
-            dataSource={pendingData}
-            rowKey="key"
-            pagination={false}
-            scroll={{ y: 400 }}
-            expandable={{ defaultExpandAllRows: true }}
-          />
-        )}
-      </Modal>
+        onAdd={handleModalAdd}
+      />
     </div>
   );
 };

@@ -7,6 +7,14 @@ export interface SlideStorageBatchPayload {
   remark?: string;
 }
 
+/** PATCH /slide-storage/runs/{id}. A field left out is left as it is. */
+export interface SlideStorageRunUpdatePayload {
+  remark?: string;
+  details?: { id: number; storage_location?: string; remark?: string }[];
+  add_items?: { stain_id: number; storage_location?: string; remark?: string }[];
+  remove_detail_ids?: number[];
+}
+
 export interface SlideStorageRunResponse {
   id: number;
   run_no: string;
@@ -32,16 +40,19 @@ export interface SlideStorageDetailResponse {
   remark?: string;
   stored_at: string;
   stain?: {
+    id?: number;
     slide_no?: string | number;
     test?: { name?: string };
     block?: { block_code?: string; specimen?: { case?: { accession_no?: string } } };
   };
   gyne_stain?: {
+    id?: number;
     slide_no?: string | number;
     test?: { name?: string };
     case?: { accession_no?: string };
   };
   nongyne_stain?: {
+    id?: number;
     slide_no?: string | number;
     test?: { name?: string };
     case?: { accession_no?: string };

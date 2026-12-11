@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Button, Space, Tabs, Typography, message, Card, Input, Table, Tag } from "antd";
+import { Button, Space, Tabs, Typography, message, Card, Input, Table, Tag, Tooltip } from "antd";
 import {
   ExperimentOutlined,
   PlusOutlined,
@@ -7,6 +7,7 @@ import {
   SearchOutlined,
   EyeOutlined,
   DeleteOutlined,
+  EditOutlined,
 } from "@ant-design/icons";
 import dayjs from "dayjs";
 
@@ -15,16 +16,19 @@ const { Title, Text } = Typography;
 import SlideStorageList from "./SlideStorageList";
 import CreateSlideStorageBatch from "./components/CreateSlideStorageBatch";
 import SlideStorageDetails from "./components/SlideStorageDetails";
+import EditSlideStorageBatch from "./components/EditSlideStorageBatch";
 import SlideDisposalTab from "./components/SlideDisposalTab";
 import SlideStorageService from "../../services/slideStorageService";
 import { SlideStorageRunResponse, StainCategory } from "../../types/slideStorage";
 import PageContainer from "../../components/Layout/PageContainer";
 
-type ViewType = "list" | "create" | "details";
+type ViewType = "list" | "create" | "details" | "edit";
 
 interface TabState {
   view: ViewType;
   selectedRun: SlideStorageRunResponse | null;
+  /** Where Cancel on the edit view returns to. */
+  editFrom?: "list" | "details";
 }
 
 const INITIAL_TAB_STATE: TabState = { view: "list", selectedRun: null };
@@ -153,6 +157,31 @@ const SlideStorageManager: React.FC = () => {
     }
   };
 
+  const handleEditRun = async (
+    cat: StainCategory,
+    run: SlideStorageRunResponse,
+    from: "list" | "details",
+  ) => {
+    try {
+      // Always the latest copy: the list row carries no slide detail, and
+      // the details view may be stale by now.
+      const fullRun = await SlideStorageService.getRunDetails(run.id);
+      setState(cat, { view: "edit", selectedRun: fullRun, editFrom: from });
+    } catch {
+      message.error("Failed to load details");
+    }
+  };
+
+  const handleEditBack = (cat: StainCategory) => {
+    if (getState(cat).editFrom === "details") setState(cat, { view: "details" });
+    else handleBack(cat);
+  };
+
+  const handleEditSaved = (cat: StainCategory, run: SlideStorageRunResponse) => {
+    message.success(`Storage batch ${run?.run_no || ""} updated`);
+    setState(cat, { view: "details", selectedRun: run });
+  };
+
   const categoryTabItems = CATEGORIES.map(({ key, label }) => {
     const { view, selectedRun } = getState(key);
     return {
@@ -174,6 +203,7 @@ const SlideStorageManager: React.FC = () => {
               <SlideStorageList
                 stainCategory={key}
                 onSelectRun={(run) => handleSelectRun(key, run)}
+                onEditRun={(run) => handleEditRun(key, run, "list")}
               />
             </>
           )}
@@ -195,12 +225,39 @@ const SlideStorageManager: React.FC = () => {
                 </Space>
               }
               extra={
-                <Button onClick={() => handleBack(key)}>Back to History</Button>
+                <Space>
+                  <Tooltip
+                    title={
+                      selectedRun?.discard_status
+                        ? "This batch has been disposed and can no longer be edited"
+                        : undefined
+                    }
+                  >
+                    <Button
+                      icon={<EditOutlined />}
+                      disabled={!selectedRun || !!selectedRun.discard_status}
+                      onClick={() => selectedRun && handleEditRun(key, selectedRun, "details")}
+                    >
+                      Edit
+                    </Button>
+                  </Tooltip>
+                  <Button onClick={() => handleBack(key)}>Back to History</Button>
+                </Space>
               }
               variant="borderless"
             >
               <SlideStorageDetails run={selectedRun} />
             </Card>
+          )}
+
+          {view === "edit" && selectedRun && (
+            <EditSlideStorageBatch
+              key={selectedRun.id}
+              run={selectedRun}
+              stainCategory={key}
+              onBack={() => handleEditBack(key)}
+              onSaved={(run) => handleEditSaved(key, run)}
+            />
           )}
         </div>
       ),

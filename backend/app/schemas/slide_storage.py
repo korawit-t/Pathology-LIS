@@ -115,6 +115,19 @@ class SlideStorageDetailUpdate(BaseModel):
     storage_location: Optional[str] = None
     remark: Optional[str] = None
 
+class SlideStorageDetailEdit(SlideStorageDetailUpdate):
+    """One slide already in the batch. A field left out is left as it is."""
+    id: int
+
+class SlideStorageRunUpdate(BaseModel):
+    """Edit a batch that has already been stored. Each part is optional: a
+    field left out of the body is left as it is. Slides added must still be
+    unstored; slides removed go back to the pending storage queue."""
+    remark: Optional[str] = None
+    details: List[SlideStorageDetailEdit] = []
+    add_items: List[SlideStorageDetailCreate] = []
+    remove_detail_ids: List[int] = []
+
 class SlideStorageRunCreateBatch(BaseModel):
     user_id: int
     stain_category: Optional[str] = None

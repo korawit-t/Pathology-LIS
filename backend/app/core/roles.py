@@ -106,6 +106,11 @@ CAN_MANAGE_SPECIMEN_STORAGE = RoleChecker(["admin", "lab_manager", "gross", "his
 # การหยิบของ: ต้องเป็นระดับที่รับผิดชอบได้ ไม่ใช่ใครก็ได้ที่เข้าห้องเก็บ
 CAN_APPROVE_SPECIMEN_DISPOSAL = RoleChecker(["admin", "lab_manager", "senior_pathologist"])
 
+# --- การจัดเก็บสไลด์ (Slide Storage) ---
+# ตรงกับ pagePermissions["slide-storage"] ฝั่ง frontend ใช้กับการแก้ไขรอบที่เก็บ
+# ไปแล้ว (ย้ายตำแหน่ง/เพิ่ม/ถอนสไลด์) — route เดิมของหน้านี้ยังไม่มี role gate
+CAN_MANAGE_SLIDE_STORAGE = RoleChecker(["admin", "lab_manager", "histo"])
+
 # --- การจัดเก็บและทำลายสิ่งส่งตรวจ Non-Gyne Cytology ---
 # คนที่จับสิ่งส่งตรวจ non-gyne (fluid/FNA/sputum) จริงคือ cytotechnologist ไม่ใช่
 # gross/histo จึงไม่ reuse CAN_MANAGE_SPECIMEN_STORAGE ที่ผูกกับห้องเก็บชิ้นเนื้อ
