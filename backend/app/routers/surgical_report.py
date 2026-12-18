@@ -31,7 +31,14 @@ from app.schemas.surgical_report import (
     SurgicalStatResponse,
     LabTechStatResponse,
 )
-from app.dependencies.auth import InternalStaffOnly, get_current_user, get_scoped_hospital_ids, assert_hospital_scoped_access
+from app.dependencies.auth import (
+    InternalStaffOnly,
+    assert_hospital_scoped_access,
+    assert_report_released,
+    get_current_user,
+    get_scoped_hospital_ids,
+    sees_only_released_results,
+)
 from app.models.user import User
 from app.crud.system_setting import get_settings as get_system_settings
 from app.models.surgical_report import SurgicalReport, ReportStatus
@@ -315,7 +322,10 @@ def read_surgical_archive(
         hospital_ids = [hospital_id] if hospital_id is not None else list(allowed_hospital_ids)
     else:
         hospital_ids = [hospital_id] if hospital_id is not None else None
-    return get_surgical_archive(db, page=page, size=size, search=search, hospital_ids=hospital_ids, clinician=clinician)
+    return get_surgical_archive(
+        db, page=page, size=size, search=search, hospital_ids=hospital_ids, clinician=clinician,
+        published_only=sees_only_released_results(current_user),
+    )
 
 
 # 2. ดึงรายการรายงานทั้งหมดของ Case นั้นๆ (History)
@@ -466,6 +476,7 @@ def get_historical_report_pdf(
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
     assert_hospital_scoped_access(current_user, report.hospital_id)
+    assert_report_released(current_user, report.status)
 
     # 2. แปลงเป็น Dictionary + รูปของฉบับนี้ (จาก images_snapshot ไม่ใช่รูปสดของเคส)
     report_data = {c.name: getattr(report, c.name) for c in report.__table__.columns}

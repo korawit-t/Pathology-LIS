@@ -22,7 +22,14 @@ from app.schemas.nongyne_cyto_report import (
     NongyneCytoReportPagination,
     NongyneReportSignerCreate,
 )
-from app.dependencies.auth import InternalStaffOnly, get_current_user, get_scoped_hospital_ids, assert_hospital_scoped_access
+from app.dependencies.auth import (
+    InternalStaffOnly,
+    assert_hospital_scoped_access,
+    assert_report_released,
+    get_current_user,
+    get_scoped_hospital_ids,
+    sees_only_released_results,
+)
 from app.models.user import User
 from app.models.nongyne_cyto_report import NongyneCytoReport
 from app.core.roles import CAN_WRITE_NONGYNE_CYTO_REPORT, CAN_READ_NONGYNE_CYTO_REPORT
@@ -115,7 +122,10 @@ def read_nongyne_archive(
         hospital_ids = [hospital_id] if hospital_id is not None else list(allowed_hospital_ids)
     else:
         hospital_ids = [hospital_id] if hospital_id is not None else None
-    return get_nongyne_archive(db, page=page, size=size, search=search, hospital_ids=hospital_ids, clinician=clinician)
+    return get_nongyne_archive(
+        db, page=page, size=size, search=search, hospital_ids=hospital_ids, clinician=clinician,
+        published_only=sees_only_released_results(current_user),
+    )
 
 
 @router.post(
@@ -242,6 +252,7 @@ def get_report_pdf(
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
     assert_hospital_scoped_access(current_user, report.hospital_id)
+    assert_report_released(current_user, report.status)
 
     data = get_nongyne_snapshot_pdf_data(db, report)
 

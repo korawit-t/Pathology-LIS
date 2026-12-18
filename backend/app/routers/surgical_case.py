@@ -125,8 +125,10 @@ def search_all_reports_public(
             "patient_title": (case.patient.title.title if case.patient and case.patient.title else None),
             "patient_name": case.patient.name if case.patient else "Unknown",
             "patient_ln": case.patient.ln if case.patient else None,
-            "is_pending": bool(getattr(case, "is_pending", False)),
-            "pending_reason": getattr(case, "pending_reason", None),
+            # From the published report, not the case row: the case holds what
+            # the pathologist typed in the draft, before anything was signed out.
+            "is_pending": bool(report.is_pending) if report else False,
+            "pending_reason": report.pending_reason if report else None,
             "patient_hn": case.hn,
             "specimen_name": ", ".join(s.specimen_name for s in case.specimens) or "-",
             "clinician_name": case.clinician_name or "-",
@@ -207,8 +209,10 @@ def search_all_reports_public(
             "patient_title": (case.patient.title.title if case.patient and case.patient.title else None),
             "patient_name": case.patient.name if case.patient else "Unknown",
             "patient_ln": case.patient.ln if case.patient else None,
-            "is_pending": bool(getattr(case, "is_pending", False)),
-            "pending_reason": getattr(case, "pending_reason", None),
+            # From the published report, not the case row: the case holds what
+            # the pathologist typed in the draft, before anything was signed out.
+            "is_pending": bool(report.is_pending) if report else False,
+            "pending_reason": report.pending_reason if report else None,
             "patient_hn": case.hn,
             "specimen_name": f"Non-Gyne Cytology — {case.specimen_type}" if getattr(case, "specimen_type", None) else "Non-Gyne Cytology",
             "clinician_name": getattr(case, "clinician_name", "-") or "-",
