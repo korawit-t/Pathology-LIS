@@ -1,6 +1,7 @@
 # app/api/endpoints/system_settings.py
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from sqlalchemy.orm import Session
+import os
 from pathlib import Path
 import uuid
 from app.utils import storage_paths
@@ -96,14 +97,19 @@ TEMPLATES_DIR = Path(__file__).parent.parent / "templates" / "reports"
 
 def _template_path(template_name: str) -> Path:
     """The report template a request names, or 400 when the name leaves the
-    templates folder. The anchor is checked before resolve(), which on Windows
-    would already have opened a UNC name (see storage_paths.same_anchor)."""
-    root = TEMPLATES_DIR.resolve()
-    joined = root / template_name
-    if not storage_paths.same_anchor(joined, root):
+    templates folder.
+
+    Contained by text first, before anything touches the disk: resolve() is
+    itself a filesystem access, and on Windows resolving a UNC name
+    (//host/share/x) opens it, which already signs in to that host (see
+    storage_paths.same_anchor). The check after resolve() catches a symlink
+    pointing out."""
+    base = os.path.normpath(TEMPLATES_DIR.resolve())
+    full = os.path.normpath(os.path.join(base, template_name))
+    if not full.startswith(base + os.sep):
         raise HTTPException(status_code=400, detail="Invalid template name")
-    template_path = joined.resolve()
-    if not template_path.is_relative_to(root):
+    template_path = Path(full).resolve()
+    if not template_path.is_relative_to(base):
         raise HTTPException(status_code=400, detail="Invalid template name")
     return template_path
 

@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 from app.db.database import get_db
 from app.core.roles import CAN_VIEW_WSI
 from app.schemas.wsi_file import WsiFileResponse, WsiScanResult
-from app.utils.storage_paths import same_anchor
 
 router = APIRouter(prefix="/wsi", tags=["WSI Viewer"])
 
@@ -30,14 +29,22 @@ def _open_slide(db: Session, file_path: str):
     # 🔒 path-traversal protection: requested file must resolve to somewhere
     # inside the configured WSI root, mirroring app/routers/storage.py.
     root_dir = pathlib.Path(root).resolve()
-    requested = pathlib.Path(file_path)
-    # Anchor first: resolve() on a UNC path elsewhere would already have
-    # opened it (see storage_paths.same_anchor). Slide paths are listed from
-    # the root as configured, and a mapped drive (Z:\) resolves to its UNC
-    # share, so either anchor is the root's.
-    if not (same_anchor(requested, pathlib.Path(root)) or same_anchor(requested, root_dir)):
+    # Contained by text first, before anything touches the disk: resolve()
+    # is itself a filesystem access, and on Windows resolving a UNC path
+    # elsewhere (//host/share/x) opens it, which already signs in to that
+    # host (see storage_paths.same_anchor). Slide paths are listed from the
+    # root as configured, and a mapped drive (Z:\) resolves to its UNC share,
+    # so either form of the root is accepted. normcase: Windows paths are
+    # case-insensitive (it does nothing elsewhere).
+    prefixes = tuple(
+        p if p.endswith(os.sep) else p + os.sep
+        for p in (os.path.normcase(os.path.normpath(r)) for r in (root, str(root_dir)))
+    )
+    full = os.path.normpath(os.path.normcase(os.path.join(root, file_path)))
+    if not full.startswith(prefixes):
         raise HTTPException(status_code=403, detail="Forbidden")
-    requested = requested.resolve()
+    # The check after resolve() catches a symlink pointing out.
+    requested = pathlib.Path(full).resolve()
     try:
         requested.relative_to(root_dir)
     except ValueError:

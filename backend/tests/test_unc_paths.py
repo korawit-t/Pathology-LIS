@@ -129,6 +129,15 @@ class TestTemplateNames:
         assert r.status_code == 400
         assert _reached_resolve(resolved) == []
 
+    def test_a_template_name_climbing_out_is_refused_before_it_is_resolved(self, admin_client, resolved):
+        r = admin_client.get(
+            "/system-settings/report-templates/preview",
+            params={"report_type": "surgical", "template_name": "../../../.env"},
+        )
+
+        assert r.status_code == 400
+        assert not [p for p in resolved if p.endswith(".env")]
+
 
 class TestWsiPaths:
     def test_a_unc_slide_path_is_refused(self, monkeypatch, tmp_path, resolved):
@@ -159,3 +168,20 @@ class TestWsiPaths:
             wsi_viewer._open_slide(None, str(tmp_path / "missing.svs"))
 
         assert exc.value.status_code == 404  # past the path checks, file not there
+
+    def test_a_slide_path_climbing_out_is_refused_before_it_is_resolved(self, monkeypatch, tmp_path, resolved):
+        from app.crud import wsi_setting
+        from app.routers import wsi_viewer
+
+        root = tmp_path / "wsi"
+        root.mkdir()
+        monkeypatch.setattr(
+            wsi_setting, "get_wsi_settings",
+            lambda db: SimpleNamespace(wsi_root_path=str(root)),
+        )
+
+        with pytest.raises(HTTPException) as exc:
+            wsi_viewer._open_slide(None, str(root / ".." / "elsewhere.svs"))
+
+        assert exc.value.status_code == 403
+        assert not [p for p in resolved if p.endswith("elsewhere.svs")]
