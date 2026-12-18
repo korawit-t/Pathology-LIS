@@ -47,6 +47,8 @@ backend/data/storage/
 backend/uploads/
 # HIS custom SQL files (hospital-specific, must not be committed to repo)
 backend/data/*.sql
+# HIS_TYPE=file: the hospital's own file parser (copied from his_file_parser.py.example)
+backend/data/his_file_parser.py
 # Report templates are tracked directly as .html files
 # Hospital-specific overrides go in local/ — NOT tracked (only .gitkeep is tracked)
 backend/app/templates/reports/local/*.html

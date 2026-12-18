@@ -97,6 +97,12 @@ services:
       # Settings. Unset, an empty volume stands in and the viewer finds nothing.
       # Read-only: the viewer never writes to the scanner's folder.
       - ${WSI_HOST_PATH:-wsi_unset}:/wsi:ro
+      # HIS_TYPE=file only: the folder the HIS drops its order files into,
+      # read in place. Set HIS_FILE_HOST_PATH in the root .env to it (on
+      # Linux, the mount point of the HIS's share), and HIS_FILE_DIR=/his_inbox
+      # in backend/.env. Read-only: the LIS never moves or deletes the HIS's
+      # files. Unset, an empty volume stands in.
+      - ${HIS_FILE_HOST_PATH:-his_file_unset}:/his_inbox:ro
     depends_on:
       db:
         condition: service_healthy
@@ -161,3 +167,5 @@ volumes:
   uploads_data:
   # Stand-in for WSI_HOST_PATH when no scanner folder is configured.
   wsi_unset:
+  # Stand-in for HIS_FILE_HOST_PATH when the HIS doesn't send files.
+  his_file_unset:

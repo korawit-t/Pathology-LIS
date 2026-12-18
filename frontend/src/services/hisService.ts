@@ -36,6 +36,19 @@ export interface HisInfo {
   features: Record<HisFeature, boolean>;
 }
 
+/**
+ * GET /his/inbox-status — only for a HIS that sends its orders as files
+ * (`his_type` "file"). Times are the backend's wall clock (Asia/Bangkok).
+ */
+export interface HisInboxStatus {
+  /** When the HIS wrote the newest order file the LIS has seen. */
+  last_file_at: string | null;
+  /** Last check of the HIS's folder; null until the first one. */
+  last_scan_at: string | null;
+  /** Why the folder could not be read at the last check, if it couldn't. */
+  last_scan_error: string | null;
+}
+
 export interface HisSearchParams {
   hn?: string;
   date_start?: string;
@@ -84,6 +97,16 @@ const HisService = {
    */
   getInfo: async (): Promise<HisInfo> => {
     const res = await api.get<HisInfo>("/his/info");
+    return res.data;
+  },
+
+  /**
+   * For a HIS that sends files (`his_type` "file"; 404 otherwise): when the
+   * newest order file arrived and whether the folder can be read. Unlike
+   * getInfo this changes minute to minute, so ask each time it is shown.
+   */
+  getInboxStatus: async (): Promise<HisInboxStatus> => {
+    const res = await api.get<HisInboxStatus>("/his/inbox-status");
     return res.data;
   },
 };

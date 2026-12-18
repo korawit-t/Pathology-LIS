@@ -1,0 +1,79 @@
+"""
+HIS file parser for HIS_TYPE=file — EXAMPLE.
+
+Copy to backend/data/his_file_parser.py (gitignored) and change it to match
+the files your HIS writes. The LIS itself (app/his_inbox/) takes care of the
+folder, the text encoding (UTF-8, else Thai CP874), waiting until a file is
+finished being written, and reading a file again when the HIS overwrites it.
+This file only says which files are orders and what one line means.
+
+This example reads one file per order, named LN<Labno>.TXT, holding one
+pipe-delimited line with no header and these 13 columns:
+
+    Labno | HN | title | first name | last name | birth date (yyyy-mm-dd, CE) |
+    citizen ID | nationality | OPD/IPD | clinic or ward | HIS lab name |
+    HIS price | sex (ชาย/หญิง)
+
+    600000001|0012345|นาง|ทดสอบ|ระบบไฟล์|1961-09-10|1100000000001|ไทย|OPD|ศัลยกรรม|Organ no LN (1200)|1200|หญิง
+
+The file carries no order date, doctor, AN/VN or medical scheme. The LIS uses
+the time the HIS wrote the file as the order date; the rest stay empty and
+staff fill them in on the registration form. The HIS price is not used: the
+LIS prices tests from its own price list.
+
+parse_line returns a dict of HisPatientResult fields (app/schemas/his.py);
+any it leaves out are empty. Age is worked out from `birthday` when the order
+is searched, so it is not returned here.
+"""
+import re
+from datetime import date
+
+# Names of the HIS's order files. Matched ignoring case: a Linux server (and
+# Docker) tells LN1.TXT from LN1.txt.
+FILENAME_PATTERN = re.compile(r"^LN(\d+)\.TXT$", re.IGNORECASE)
+
+_COLUMNS = 13
+_GENDER_CODES = {"ชาย": 1, "หญิง": 2}
+
+
+def parse_line(filename: str, line: str) -> dict:
+    cols = [c.strip() for c in line.split("|")]
+    if len(cols) != _COLUMNS:
+        raise ValueError(f"expected {_COLUMNS} columns separated by '|', found {len(cols)}")
+
+    (labno, hn, title, first_name, last_name, birth, cid, nationality,
+     visit_type, place, lab_name, _his_price, sex) = cols
+
+    if not labno:
+        raise ValueError("Labno is empty")
+    name_match = FILENAME_PATTERN.match(filename)
+    if name_match and name_match.group(1) != labno:
+        raise ValueError(f"Labno {labno} in the file does not match the file name {filename}")
+    if not hn:
+        raise ValueError("HN is empty")
+
+    birthday = ""
+    if birth:
+        try:
+            birthday = date.fromisoformat(birth).isoformat()
+        except ValueError:
+            raise ValueError(f"birth date {birth!r} is not yyyy-mm-dd") from None
+
+    is_inpatient = visit_type.upper() == "IPD"
+    return {
+        "lab_order_number": labno,
+        "hn": hn,
+        "pname": title,
+        "fname": first_name,
+        "lname": last_name,
+        "birthday": birthday,
+        "cid": cid,
+        "nationality": nationality,
+        "department": place,
+        # The LIS takes OPD/IPD from AN/VN, which this HIS doesn't send; the
+        # ward is still worth showing for an inpatient.
+        "ward": place if is_inpatient else "",
+        "form_name": lab_name,
+        "gender": sex,
+        "gender_code": _GENDER_CODES.get(sex),
+    }
