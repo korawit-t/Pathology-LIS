@@ -99,13 +99,14 @@ def list_molecular_cases(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return molecular_crud.get_molecular_cases(
+    cases = molecular_crud.get_molecular_cases(
         db, skip=skip, limit=limit, status=status, is_outlab=is_outlab,
         parent_case_id=parent_case_id, stain_id=stain_id, search=search,
         clinician=clinician, hospital_ids=_hospital_scope(current_user),
         assist_pathologist_id=assist_pathologist_id,
         include_unassigned=include_unassigned,
     )
+    return [_without_unreleased_result(case, current_user) for case in cases]
 
 
 @router.get("/count", dependencies=[Depends(CAN_READ_REPORT)])
@@ -297,6 +298,22 @@ def _assert_result_released(case: dict, current_user: User) -> None:
         raise HTTPException(
             status_code=403, detail="This result is awaiting pathologist sign-off."
         )
+
+
+def _without_unreleased_result(case: dict, current_user: User) -> dict:
+    """The list's side of _assert_result_released.
+
+    The list is what the results portal calls, and it carried each case's
+    draft result_text and the out-lab PDF's stored path, which /storage would
+    serve: the referring side could read a result before sign-out without
+    touching either PDF endpoint. Blanked, not left out, so the row still
+    shows the case and its status. Safe for the lab's own screens: the result
+    editor reloads the case through GET /{case_id}, not from this list."""
+    if case.get("status") == "reported":
+        return case
+    if CLINICIAN_FACING_ROLES.intersection(current_user.roles or []):
+        return {**case, "result_text": None, "outlab_pdf_path": None}
+    return case
 
 
 @router.post("/{case_id}/outlab-pdf", dependencies=[Depends(CAN_UPLOAD_OUTLAB_RESULT)])
