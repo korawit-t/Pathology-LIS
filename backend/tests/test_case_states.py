@@ -74,6 +74,7 @@ NON_CASE_STATUSES = {
     "PRINTED", "DISPOSED", "CANCELLED",                   # ใบตรวจสอบการทำลายชิ้นเนื้อ
     "awaiting_signout", "reviewed", "no_screening_data",  # cyto-path QC ledger row
     "rolled_back",                                        # legacy import batch
+    "ok", "error",                                        # HIS file inbox (ไฟล์ที่อ่าน; "partial" อยู่ข้างบน)
 }
 
 ALL_KNOWN = set().union(*CATALOGUE.values()) | NON_CASE_STATUSES

@@ -1,6 +1,7 @@
 """
 Pydantic schemas for HIS patient query results and HIS configuration info.
 """
+from datetime import datetime
 from pydantic import ConfigDict, BaseModel
 from typing import Dict, Optional
 
@@ -43,3 +44,12 @@ class HisInfo(BaseModel):
     his_type: str                     # HIS_TYPE key, e.g. "hosxp", "custom"
     display_name: str                 # name shown to users, e.g. "HOSxP", "SSB"
     features: Dict[str, bool]         # HisFeature key -> available right now
+
+
+class HisInboxStatus(BaseModel):
+    """GET /his/inbox-status — HIS_TYPE=file only: is the HIS's folder being
+    read, and when did the newest order file arrive. Lets the search screen
+    tell "no orders today" from "the folder can't be reached"."""
+    last_file_at: Optional[datetime] = None    # when the HIS wrote the newest file seen
+    last_scan_at: Optional[datetime] = None    # last check of the folder (None: not checked yet)
+    last_scan_error: Optional[str] = None      # why the last check could not read the folder

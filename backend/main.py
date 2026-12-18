@@ -79,26 +79,34 @@ from app.core.config import IS_PRODUCTION, settings
 from app.core.roles import INTERNAL_STAFF_ONLY
 from app.his_export.worker import run_forever as run_his_export_worker
 from app.scheduled_notifications.worker import run_forever as run_scheduled_notifications_worker
+from app.his_inbox.worker import run_forever as run_his_inbox_worker
+import app.his_adapters as his_adapters
+import app.his_inbox as his_inbox_config
 
 import logging as _logging
 _lifespan_logger = _logging.getLogger(__name__)
 
 
-# Runs both of this app's in-process background poll loops (outbound HIS
-# export delivery + scheduled/time-based notification checks) as two asyncio
-# tasks under FastAPI's single lifespan slot. Each worker module keeps its own
-# unchanged run_forever(); this function just owns their combined lifecycle
-# (project has no Celery/APScheduler/Redis — see app/his_export/README.md).
+# Runs this app's in-process background poll loops (outbound HIS export
+# delivery, scheduled/time-based notification checks and, on a HIS_TYPE=file
+# site, the HIS file inbox) as asyncio tasks under FastAPI's single lifespan
+# slot. Each worker module keeps its own unchanged run_forever(); this
+# function just owns their combined lifecycle (project has no
+# Celery/APScheduler/Redis — see app/his_export/README.md).
 @asynccontextmanager
 async def app_lifespan(app: FastAPI):
-    export_task = asyncio.create_task(run_his_export_worker())
-    sched_notif_task = asyncio.create_task(run_scheduled_notifications_worker())
+    tasks = [
+        asyncio.create_task(run_his_export_worker()),
+        asyncio.create_task(run_scheduled_notifications_worker()),
+    ]
+    if his_adapters.HIS_TYPE == "file" and his_inbox_config.HIS_FILE_DIR:
+        tasks.append(asyncio.create_task(run_his_inbox_worker()))
     try:
         yield
     finally:
-        for task in (export_task, sched_notif_task):
+        for task in tasks:
             task.cancel()
-        for task in (export_task, sched_notif_task):
+        for task in tasks:
             try:
                 await task
             except asyncio.CancelledError:

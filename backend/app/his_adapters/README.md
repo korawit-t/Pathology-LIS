@@ -53,12 +53,12 @@ an adapter lists what it implements in `supported_features`, and callers check
 `adapter.supports(HisFeature.X)` before using it, so a HOSxP-only query is
 never run against another vendor's database.
 
-| Feature | Used by | `hosxp` | `custom` |
-|---|---|---|---|
-| `patient_search` | HIS button on every case-registration form | ✓ | ✓ once a `data/*.sql` file exists |
-| `appointments` | Outlab "Key" tab row expansion, malignancy alert | ✓ | — |
-| `visits_today` | Outlab "Today's Patients" tab, scheduled outlab reminder | ✓ | — |
-| `admission` | malignancy alert ("currently admitted") | ✓ | — |
+| Feature | Used by | `hosxp` | `custom` | `file` |
+|---|---|---|---|---|
+| `patient_search` | HIS button on every case-registration form | ✓ | ✓ once a `data/*.sql` file exists | ✓ once `HIS_FILE_DIR` and `data/his_file_parser.py` exist |
+| `appointments` | Outlab "Key" tab row expansion, malignancy alert | ✓ | — | — |
+| `visits_today` | Outlab "Today's Patients" tab, scheduled outlab reminder | ✓ | — | — |
+| `admission` | malignancy alert ("currently admitted") | ✓ | — | — |
 
 `GET /his/info` reports all of this, and the frontend hides whatever isn't
 available instead of showing a control that would fail:
@@ -101,6 +101,88 @@ returns **503**.
 | nongyne | `data/his_nongyne.sql` | `data/his_custom_query.sql` |
 
 Use the fallback (`his_custom_query.sql`) if your HIS query is identical for all case types.
+
+### 3. Files dropped in a folder (`HIS_TYPE=file`)
+For a HIS the LIS cannot query: the HIS writes **one text file per order**
+into a folder the LIS can read, and the LIS reads them itself.
+
+- Files: `app/his_adapters/file_inbox.py` (search), `app/his_inbox/` (settings,
+  folder scanner, background loop), `app/crud/his_inbox.py`
+- No `HIS_DATABASE_URL`: orders are read into two tables of the LIS database
+  (`his_inbox_files` — which file versions were read, no patient data;
+  `his_inbox_orders` — the orders), and the HIS button searches those
+- The hospital's file layout lives in **`backend/data/his_file_parser.py`**
+  (gitignored), copied from `his_file_parser.py.example`
+
+```
+HIS ── writes LN<Labno>.TXT ──► shared folder ──(read-only)──► LIS backend
+                                                  every HIS_FILE_POLL_SECONDS:
+                                                  new or rewritten files
+                                                  → data/his_file_parser.py
+                                                  → his_inbox_orders
+                                                  ◄── HIS button on case registration
+```
+
+```env
+HIS_TYPE=file
+HIS_DISPLAY_NAME=          # the HIS program's name as staff know it
+HIS_FILE_DIR=/his_inbox    # the folder as the backend sees it (/his_inbox under Docker)
+HIS_FILE_POLL_SECONDS=60
+HIS_FILE_RETENTION_DAYS=90
+# Which of the HIS's lab names are which case type (pipe-separated, like
+# HOSXP_FORM_*). A case type left empty shows every order.
+HIS_FILE_FORM_SURGICAL=Organ no LN (1200)
+HIS_FILE_FORM_GYNE=
+HIS_FILE_FORM_NONGYNE=
+```
+
+What the LIS does, so the parser doesn't have to:
+
+- **Encoding** — UTF-8 (with or without BOM), else Thai Windows (CP874)
+- **Half-written files** — a file is read only once its size and mtime are
+  the same at two checks in a row (no dependence on the HIS server's clock),
+  so a new order shows up within about two `HIS_FILE_POLL_SECONDS`
+- **Corrections** — a file the HIS rewrites is read again and replaces its
+  orders; the order date stays the time the first version was written
+- **Files the HIS deletes** keep their orders: clearing the folder is not
+  cancelling an order. The LIS never moves or deletes the HIS's files, so the
+  HIS side must clear old files, or every check lists an ever-growing folder
+- **Retention** — once a day, orders (and the record of their files) older
+  than `HIS_FILE_RETENTION_DAYS` are deleted; files that old are never read.
+  The inbox holds the name, CID and birth date of every patient the HIS sends,
+  including those who never become a case
+- **Bad lines** — skipped and recorded in `his_inbox_files.error_message`
+  (not in the container log, since messages can quote patient data). When the
+  parser changes, files it rejected are read again
+- **No order date, doctor, AN/VN or scheme in the file?** The file's write
+  time stands in for the order date; the rest are left empty for staff to fill
+
+**Parser contract** (`backend/data/his_file_parser.py`):
+
+| Name | What it is |
+|---|---|
+| `FILENAME_PATTERN` | compiled regex (or pattern string, matched ignoring case) for the order files' names; anything else in the folder is ignored |
+| `parse_line(filename, line) -> dict` | one non-blank line as a dict of `HisPatientResult` fields (`hn`, `pname`, `fname`, `lname`, `birthday` yyyy-mm-dd, `cid`, `gender`, `gender_code` 1/2, `lab_order_number`, `department`, `ward`, `form_name`, …); raise `ValueError` for a line that can't be used. Age is computed from `birthday` at search time |
+
+Under Docker the parser is copied into the image at build time: after
+changing it, run `docker compose -f docker-compose.yml up -d --build`.
+
+**Docker on Linux, folder on a share on the HIS side:**
+
+1. Mount the share read-only on the LIS server, readable by the container's
+   user (uid 1001), e.g. in `/etc/fstab`:
+   ```
+   //his-server/lis_drop  /mnt/his_drop  cifs  ro,credentials=/etc/lis-his-drop.cred,uid=1001,gid=1001,_netdev,nofail  0  0
+   ```
+   (`/etc/lis-his-drop.cred` holds `username=` / `password=`, `chmod 600`.)
+2. Root `.env`: `HIS_FILE_HOST_PATH=/mnt/his_drop` — compose mounts it at
+   `/his_inbox` in the backend, read-only.
+3. `backend/.env`: `HIS_TYPE=file`, `HIS_FILE_DIR=/his_inbox` and the rest above.
+4. The share must be mounted **before** the containers start: a mount that
+   appears later is not seen by a running container (`docker compose restart
+   backend`). An unmounted share looks like an empty folder; the HIS search
+   screen shows when the newest file arrived, and a warning when the folder
+   can't be read (`GET /his/inbox-status`).
 
 ---
 
@@ -180,6 +262,7 @@ Only needed if the adapter logic cannot be expressed in SQL alone
 | GET | `/his/appointments` | A patient's appointments (`appointments` feature) |
 | GET | `/his/visits-today` | HNs that visited today (`visits_today` feature) |
 | GET | `/his/info` | Connected HIS, its display name, and its features |
+| GET | `/his/inbox-status` | `HIS_TYPE=file` only: newest file, last folder check and its error |
 
 **Parameters for `/his/patients`:**
 
@@ -200,8 +283,10 @@ app/
 │   ├── __init__.py       # Base class, HisFeature, Factory
 │   ├── hosxp.py          # HOSxP adapter (config via env vars)
 │   ├── custom.py         # Custom SQL adapter (reads from data/*.sql)
+│   ├── file_inbox.py     # File-drop adapter (searches orders read by his_inbox/)
 │   ├── ssb.py            # Deprecated — use HIS_TYPE=custom instead
 │   └── README.md         # This file
+├── his_inbox/            # HIS_TYPE=file: settings, parser loader, folder scanner, loop
 ├── db/
 │   └── his_database.py   # HIS MySQL connection engine
 ├── routers/
@@ -210,12 +295,14 @@ app/
     └── his.py            # Pydantic response schemas
 
 backend/
-└── data/                 # *.sql files are gitignored
+└── data/                 # *.sql and his_file_parser.py are gitignored
     ├── .gitkeep
     ├── his_surgical.sql.example   # Template — copy and rename
     ├── his_gyne.sql.example
     ├── his_nongyne.sql.example
+    ├── his_file_parser.py.example # HIS_TYPE=file template
     ├── his_surgical.sql           # Hospital-specific (gitignored)
     ├── his_gyne.sql               # Hospital-specific (gitignored)
-    └── his_nongyne.sql            # Hospital-specific (gitignored)
+    ├── his_nongyne.sql            # Hospital-specific (gitignored)
+    └── his_file_parser.py         # Hospital-specific (gitignored)
 ```

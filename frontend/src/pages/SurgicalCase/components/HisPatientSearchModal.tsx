@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
+  Alert,
   Drawer,
   Form,
   Input,
@@ -23,7 +24,8 @@ import {
 } from "@ant-design/icons";
 import dayjs from "dayjs";
 import type { ColumnsType } from "antd/es/table";
-import HisService, { HisPatientResult } from "../../../services/hisService";
+import HisService from "../../../services/hisService";
+import type { HisInboxStatus, HisPatientResult } from "../../../services/hisService";
 import { useHisInfo } from "../../../hooks/useHisInfo";
 
 const { Text } = Typography;
@@ -51,6 +53,26 @@ const HisPatientSearchModal: React.FC<HisPatientSearchModalProps> = ({
   // says where the patient data is coming from.
   const { hisInfo } = useHisInfo();
   const hisName = hisInfo?.display_name ?? "HIS";
+
+  // A HIS that drops order files in a folder: say when the last one came in
+  // and whether the folder can be read, so an empty result from an unmounted
+  // share isn't taken for "no orders today". Re-asked on every open.
+  const isFileHis = hisInfo?.his_type === "file";
+  const [inbox, setInbox] = useState<HisInboxStatus | null>(null);
+  useEffect(() => {
+    if (!open || !isFileHis) return;
+    let alive = true;
+    HisService.getInboxStatus()
+      .then((status) => {
+        if (alive) setInbox(status);
+      })
+      .catch(() => {
+        if (alive) setInbox(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, isFileHis]);
 
   const handleSearch = async () => {
     try {
@@ -246,6 +268,25 @@ const HisPatientSearchModal: React.FC<HisPatientSearchModalProps> = ({
       onClose={onCancel}
       styles={{ body: { padding: "16px" }, wrapper: { width: "80vw" } }}
     >
+      {isFileHis && inbox && (
+        <div style={{ marginBottom: 12 }}>
+          {inbox.last_scan_error && (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 8 }}
+              title={`ตอนนี้อ่านไฟล์จาก ${hisName} ไม่ได้ ผลค้นหาอาจไม่ครบ กรุณาแจ้งผู้ดูแลระบบ`}
+              description={inbox.last_scan_error}
+            />
+          )}
+          <Text type="secondary">
+            {inbox.last_file_at
+              ? `ไฟล์ล่าสุดจาก ${hisName}: ${dayjs(inbox.last_file_at).format("DD/MM/YYYY HH:mm")}`
+              : `ยังไม่ได้รับไฟล์จาก ${hisName}`}
+          </Text>
+        </div>
+      )}
+
       {/* Search Form */}
       <Form
         form={form}

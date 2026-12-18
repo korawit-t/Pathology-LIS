@@ -88,6 +88,7 @@ from .wsi_file import WsiFile
 from .wsi_slide_link import WsiSlideLink
 from .stain_panel import StainPanel, StainPanelItem
 from .his_export_log import HisExportLog
+from .his_inbox import HisInboxFile, HisInboxOrder
 from .molecular_case import MolecularCase
 from .he_control_slide import HEControlSlide
 
@@ -201,6 +202,8 @@ __all__ = [
     "StainPanel",
     "StainPanelItem",
     "HisExportLog",
+    "HisInboxFile",
+    "HisInboxOrder",
     "MolecularCase",
     "HEControlSlide",
 ]

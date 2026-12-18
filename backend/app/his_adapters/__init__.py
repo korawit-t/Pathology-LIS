@@ -11,7 +11,8 @@ being run against another vendor's database, where they could only fail.
 from abc import ABC, abstractmethod
 from typing import Dict, FrozenSet, List, Optional
 from sqlalchemy.orm import Session
-from app.schemas.his import HisPatientResult
+from app.db.his_database import is_his_configured
+from app.schemas.his import HisInboxStatus, HisPatientResult
 import os
 
 from dotenv import load_dotenv
@@ -49,6 +50,25 @@ class HisFeatureNotSupported(Exception):
 
 class HisAdapterBase(ABC):
     """Abstract base class for all HIS adapters."""
+
+    #: Whether this adapter queries the HIS's own database, i.e. needs the
+    #: session from get_his_db. The file adapter reads what was imported into
+    #: the LIS database instead, and is handed the LIS session.
+    needs_his_db: bool = True
+
+    def is_configured(self) -> bool:
+        """Whether this adapter has what it needs to answer at all. For one
+        that queries the HIS: a HIS_DATABASE_URL that produced an engine."""
+        return is_his_configured()
+
+    @property
+    def setup_hint(self) -> str:
+        """What to set up when is_configured() is False (shown in the 503)."""
+        return "กรุณาเพิ่ม HIS_DATABASE_URL ใน .env"
+
+    def inbox_status(self, db: Session) -> Optional[HisInboxStatus]:
+        """State of the HIS's file folder, for an adapter that reads one."""
+        return None
 
     @property
     @abstractmethod
@@ -117,6 +137,9 @@ def get_his_adapter() -> HisAdapterBase:
     elif HIS_TYPE == "custom":
         from app.his_adapters.custom import CustomSQLAdapter
         return CustomSQLAdapter()
+    elif HIS_TYPE == "file":
+        from app.his_adapters.file_inbox import FileInboxAdapter
+        return FileInboxAdapter()
     elif HIS_TYPE == "ssb":
         # SSB is no longer maintained as a tracked Python template.
         # Use HIS_TYPE=custom with data/his_surgical.sql instead.
@@ -125,7 +148,7 @@ def get_his_adapter() -> HisAdapterBase:
     else:
         raise ValueError(
             f"Unknown HIS_TYPE: '{HIS_TYPE}'. "
-            f"Supported types: hosxp, custom\n"
+            f"Supported types: hosxp, custom, file\n"
             f"For other HIS systems (SSB etc.) use HIS_TYPE=custom "
             f"with hospital-specific SQL files in backend/data/"
         )
