@@ -314,6 +314,78 @@ describe("PathologistNongyneDiagnosisPage", () => {
     });
   });
 
+  describe("New report (report 2 onwards)", () => {
+    const REASON_PLACEHOLDER = "Explain why this report is being revised...";
+    const REASON_REQUIRED = "Please specify the reason for revision.";
+
+    const startNewReport = async (overrides: Record<string, unknown> = {}) => {
+      mockUseNongyneDiagnosisData.mockReturnValue(
+        makeHookReturn({
+          caseData: makeCaseData({ status: "published", specimen_type: "Fluid" }),
+          diagnosis: { id: 55, diagnosis: "Previously signed" },
+          fetchDiagnosis: vi.fn().mockResolvedValue(undefined),
+          ...overrides,
+        }),
+      );
+      renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: /Add New Report/i }));
+      return screen.findByPlaceholderText(REASON_PLACEHOLDER);
+    };
+
+    it("puts the reason box at the top of the form, before the report fields", async () => {
+      const reason = await startNewReport();
+      const comment = screen.getByPlaceholderText("Additional comments or remarks...");
+      expect(
+        reason.compareDocumentPosition(comment) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        reason.compareDocumentPosition(screen.getByLabelText("Enter diagnosis...")) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it("Save Draft without a reason says so instead of doing nothing", async () => {
+      const saveDraft = vi.fn().mockResolvedValue({ isCreate: true });
+      await startNewReport({ saveDraft });
+
+      fireEvent.click(screen.getByRole("button", { name: /Save Draft/i }));
+
+      // Inline under the box, plus the toast — the toast is what tells the
+      // user why the click did nothing.
+      await waitFor(() =>
+        expect(screen.getAllByText(REASON_REQUIRED).length).toBeGreaterThanOrEqual(2),
+      );
+      expect(saveDraft).not.toHaveBeenCalled();
+    });
+
+    it("does not accept a reason that is only spaces", async () => {
+      const saveDraft = vi.fn().mockResolvedValue({ isCreate: true });
+      const reason = await startNewReport({ saveDraft });
+
+      fireEvent.change(reason, { target: { value: "   " } });
+      fireEvent.click(screen.getByRole("button", { name: /Sign-off/i }));
+
+      expect((await screen.findAllByText(REASON_REQUIRED)).length).toBeGreaterThan(0);
+      expect(saveDraft).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("mock-sign-off")).not.toBeInTheDocument();
+    });
+
+    it("saves the new report with its reason once one is given", async () => {
+      const saveDraft = vi.fn().mockResolvedValue({ isCreate: true });
+      const reason = await startNewReport({ saveDraft });
+
+      fireEvent.change(reason, { target: { value: "Wrong specimen site" } });
+      fireEvent.click(screen.getByRole("button", { name: /Save Draft/i }));
+
+      await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(1));
+      expect(saveDraft.mock.calls[0][0]).toMatchObject({
+        revision_reason: "Wrong specimen site",
+        diagnosis: "Previously signed",
+      });
+      expect(saveDraft.mock.calls[0][1]).toMatchObject({ isAddendumMode: true });
+    });
+  });
+
   it("revokes the previous preview PDF when Preview PDF is clicked twice without closing the modal", async () => {
     let blobCounter = 0;
     globalThis.URL.createObjectURL = vi.fn(() => `blob:mock-preview-${++blobCounter}`);

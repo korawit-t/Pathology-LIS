@@ -319,6 +319,24 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
     fetchDiagnosis();
   };
 
+  // Both Save Draft and Sign-off stop on a failed required-field rule. The
+  // diagnosis Form.Item is noStyle (no inline error of its own) and the
+  // revision reason used to sit at the bottom of the page, so a blocked
+  // click looked like a dead button — say what's missing, and bring the
+  // field to the middle of the screen with the cursor in it.
+  const showValidationError = (
+    errInfo: unknown,
+    fallback: string,
+  ) => {
+    const { errorFields } = (errInfo ?? {}) as {
+      errorFields?: { name: (string | number)[]; errors: string[] }[];
+    };
+    const firstError = errorFields?.[0];
+    if (firstError)
+      form.scrollToField(firstError.name, { block: "center", focus: true });
+    message.error(firstError?.errors?.[0] ?? fallback);
+  };
+
   // Sign-off saves the draft first, so the signed report always reflects
   // what's on screen — the pathologist no longer has to remember to press
   // Save Draft before Sign-off. Mirrors Surgical's handleOpenFinalizeModal,
@@ -330,17 +348,9 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
     try {
       values = await form.validateFields();
     } catch (errInfo) {
-      // The diagnosis Form.Item is noStyle, so it renders no inline error of
-      // its own — surface the rule's message and scroll to the offending
-      // field, or a blocked click just looks like a dead button.
-      const { errorFields } = (errInfo ?? {}) as {
-        errorFields?: { name: (string | number)[]; errors: string[] }[];
-      };
-      const firstError = errorFields?.[0];
-      if (firstError) form.scrollToField(firstError.name);
-      message.error(
-        firstError?.errors?.[0] ??
-          "Please complete the required fields before signing off.",
+      showValidationError(
+        errInfo,
+        "Please complete the required fields before signing off.",
       );
       return;
     }
@@ -540,6 +550,12 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
             form={form}
             layout="vertical"
             onFinish={onFinish}
+            onFinishFailed={(errInfo) =>
+              showValidationError(
+                errInfo,
+                "Please complete the required fields before saving.",
+              )
+            }
             style={{ display: "flex", flexDirection: "column", gap: 16 }}
           >
             {isAddendumMode && (
@@ -548,8 +564,32 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
                 description="The previous report is preserved. This will create a new version."
                 type="warning"
                 showIcon
-                style={{ marginBottom: 16, borderRadius: 8 }}
+                style={{ borderRadius: 8 }}
               />
+            )}
+            {/* Required for every report after the first — kept at the top,
+                where the pathologist starts, rather than under Comment at the
+                bottom where it was easy to miss. */}
+            {isAddendumMode && (
+              <StyledCard styles={{ body: { padding: "16px 24px" } }}>
+                <Form.Item
+                  name="revision_reason"
+                  label={<Text strong>Reason for Revision</Text>}
+                  style={{ marginBottom: 0 }}
+                  rules={[
+                    {
+                      required: true,
+                      whitespace: true,
+                      message: "Please specify the reason for revision.",
+                    },
+                  ]}
+                >
+                  <TextArea
+                    autoSize={{ minRows: 2 }}
+                    placeholder="Explain why this report is being revised..."
+                  />
+                </Form.Item>
+              </StyledCard>
             )}
             {isAddendumMode && prevDiagnosis?.diagnosis && (
               <NongynePreviousReportCard prevDiagnosis={prevDiagnosis} />
@@ -657,24 +697,6 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
                       disabled={isEditorLocked}
                     />
                   </Form.Item>
-                  {isAddendumMode && (
-                    <Form.Item
-                      name="revision_reason"
-                      label="Reason for Revision"
-                      style={{ marginTop: 12, marginBottom: 0 }}
-                      rules={[
-                        {
-                          required: true,
-                          message: "Please specify the reason for revision.",
-                        },
-                      ]}
-                    >
-                      <TextArea
-                        autoSize={{ minRows: 3 }}
-                        placeholder="Explain why this report is being revised..."
-                      />
-                    </Form.Item>
-                  )}
                 </StyledCard>
               </Col>
               <Col xs={24} lg={12}>
