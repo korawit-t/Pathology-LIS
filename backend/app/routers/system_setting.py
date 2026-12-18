@@ -1,6 +1,7 @@
 # app/api/endpoints/system_settings.py
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from sqlalchemy.orm import Session
+import os
 from pathlib import Path
 import uuid
 from app.utils import storage_paths
@@ -93,6 +94,26 @@ async def upload_logo(
 
 TEMPLATES_DIR = Path(__file__).parent.parent / "templates" / "reports"
 
+
+def _template_path(template_name: str) -> Path:
+    """The report template a request names, or 400 when the name leaves the
+    templates folder.
+
+    Contained by text first, before anything touches the disk: resolve() is
+    itself a filesystem access, and on Windows resolving a UNC name
+    (//host/share/x) opens it, which already signs in to that host (see
+    storage_paths.same_anchor). The check after resolve() catches a symlink
+    pointing out."""
+    base = os.path.normpath(TEMPLATES_DIR.resolve())
+    full = os.path.normpath(os.path.join(base, template_name))
+    if not full.startswith(base + os.sep):
+        raise HTTPException(status_code=400, detail="Invalid template name")
+    template_path = Path(full).resolve()
+    if not template_path.is_relative_to(base):
+        raise HTTPException(status_code=400, detail="Invalid template name")
+    return template_path
+
+
 REPORT_TYPE_DEFAULTS = {
     "surgical": "surgical_report_template.html",
     "gyne":     "gyne_cyto_report_template.html",
@@ -152,9 +173,7 @@ def preview_report_template(report_type: str, template_name: str, db: Session = 
 
     if report_type not in REPORT_TYPE_DEFAULTS:
         raise HTTPException(status_code=400, detail="Invalid report_type")
-    template_path = (TEMPLATES_DIR / template_name).resolve()
-    if not template_path.is_relative_to(TEMPLATES_DIR.resolve()):
-        raise HTTPException(status_code=400, detail="Invalid template name")
+    template_path = _template_path(template_name)
     if not template_path.exists() or not template_name.startswith(REPORT_TYPE_PREFIXES[report_type]):
         raise HTTPException(status_code=404, detail="Template file not found")
 
@@ -263,9 +282,7 @@ def set_report_template(payload: ReportTemplateSet, slug: str = "master", db: Se
     """Set the active report template for one report type."""
     if payload.report_type not in REPORT_TYPE_DEFAULTS:
         raise HTTPException(status_code=400, detail="Invalid report_type")
-    template_path = (TEMPLATES_DIR / payload.template_name).resolve()
-    if not template_path.is_relative_to(TEMPLATES_DIR.resolve()):
-        raise HTTPException(status_code=400, detail="Invalid template name")
+    template_path = _template_path(payload.template_name)
     if not template_path.exists() or not payload.template_name.startswith(REPORT_TYPE_PREFIXES[payload.report_type]):
         raise HTTPException(status_code=404, detail="Template file not found")
     update_data = SystemSettingUpdate(**{f"{payload.report_type}_report_template": payload.template_name})

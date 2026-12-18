@@ -27,9 +27,14 @@ from app.models.user import User
 from app.utils import storage_paths
 
 
-# Raw diagnostic image directories — external roles must not access them directly.
-# Internal lab staff (pathologist, cytotechnologist, gross, etc.) may access all dirs.
-_PHI_IMAGE_DIRS = {"gross_images", "microscopic_images", "gyne_images", "nongyne_images", "consults"}
+# Directories external roles must not read directly: raw diagnostic images,
+# and the out-lab / request / consult PDFs, which reach the referring side
+# only through their own endpoints, once released (see molecular_case's
+# _assert_result_released). Internal lab staff may access all dirs.
+_PHI_IMAGE_DIRS = {
+    "gross_images", "microscopic_images", "gyne_images", "nongyne_images",
+    "consults", "molecular", "outlab", "requests",
+}
 _EXTERNAL_ROLES = EXTERNAL_ROLES  # see app/dependencies/auth.py — shared across all hospital-scoping checks
 
 router = APIRouter(prefix="/storage", tags=["Storage"])

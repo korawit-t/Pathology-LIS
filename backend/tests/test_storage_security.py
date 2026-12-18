@@ -29,6 +29,11 @@ class TestPHIRestriction:
         "gyne_images",
         "nongyne_images",
         "consults",
+        # Out-lab / request / molecular PDFs: released only through their own
+        # endpoints (see molecular_case._assert_result_released).
+        "molecular",
+        "outlab",
+        "requests",
     ]
 
     @pytest.mark.parametrize("phi_dir", PHI_DIRS)
