@@ -172,20 +172,30 @@ def resolve_stored_file(stored_path: str | None) -> Path | None:
     if not stored_path:
         return None
     root = get_upload_root()
-    try:
-        resolved = Path(stored_path).resolve()
-    except (OSError, RuntimeError, ValueError):
-        return None
+    stored = Path(stored_path)
+    resolved = None
+    # Only a path on the root's own drive or share is resolved as it stands:
+    # resolve() opens the path, and for a UNC one (a value planted through the
+    # old case PATCH) that is an SMB connection signed with the backend's NTLM
+    # credentials, before any check below could refuse it. See same_anchor.
+    if same_anchor(stored, root):
+        try:
+            resolved = stored.resolve()
+        except (OSError, RuntimeError, ValueError):
+            return None
 
-    if not resolved.is_relative_to(root):
+    if resolved is None or not resolved.is_relative_to(root):
         # Split on both separators, so a row written on Windows still parses
         # when read on Linux (a restored copy of the database) and vice versa.
         parts = [p for p in re.split(r"[\\/]", stored_path) if p]
         folder, name = (parts[-2], parts[-1]) if len(parts) >= 2 else ("", "")
-        if folder not in ABSOLUTE_PATH_DIRS or name in (".", ".."):
+        candidate = root / folder / name
+        # A drive-relative name ("D:x.pdf") would carry the join off the root
+        # on Windows, so the anchor is checked again.
+        if folder not in ABSOLUTE_PATH_DIRS or name in (".", "..") or not same_anchor(candidate, root):
             logger.warning("Refusing stored file path outside %s: %r", root, stored_path)
             return None
-        resolved = (root / folder / name).resolve()
+        resolved = candidate.resolve()
         if not resolved.is_relative_to(root):
             logger.warning("Refusing stored file path outside %s: %r", root, stored_path)
             return None

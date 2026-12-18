@@ -102,6 +102,41 @@ class TestStorageKeys:
         assert storage_paths.resolve(str(tmp_path / "system" / "logo.png")).is_file()
 
 
+class TestStoredFiles:
+    """resolve_stored_file reads an absolute path off a row (consult and
+    out-lab PDFs, request files). The case PATCH let any account write those
+    columns until 2026-11-01, so a UNC value may still be sitting in one."""
+
+    @pytest.fixture
+    def root(self, monkeypatch, tmp_path):
+        from app.core import config
+
+        monkeypatch.setattr(config.settings, "UPLOAD_ROOT", tmp_path)
+        (tmp_path / "consults").mkdir()
+        (tmp_path / "consults" / "x.pdf").write_bytes(b"%PDF")
+        return tmp_path
+
+    def test_a_unc_path_on_a_row_is_not_resolved(self, root, resolved):
+        assert storage_paths.resolve_stored_file("//attacker/share/consults/missing.pdf") is None
+        assert _reached_resolve(resolved) == []
+
+    def test_a_unc_path_is_only_looked_up_under_the_root(self, root, resolved):
+        found = storage_paths.resolve_stored_file("//attacker/share/consults/x.pdf")
+
+        assert found == (root / "consults" / "x.pdf").resolve()
+        assert _reached_resolve(resolved) == []
+
+    def test_a_path_inside_the_root_still_resolves(self, root):
+        found = storage_paths.resolve_stored_file(str(root / "consults" / "x.pdf"))
+
+        assert found == (root / "consults" / "x.pdf").resolve()
+
+    def test_a_path_under_an_earlier_root_is_found_under_this_one(self, root):
+        found = storage_paths.resolve_stored_file("/srv/old-uploads/consults/x.pdf")
+
+        assert found == (root / "consults" / "x.pdf").resolve()
+
+
 class TestReportFetcher:
     def test_a_unc_file_url_is_refused_before_it_is_resolved(self, monkeypatch, resolved):
         # Windows' url2pathname turns file:////attacker/share/x.png into
