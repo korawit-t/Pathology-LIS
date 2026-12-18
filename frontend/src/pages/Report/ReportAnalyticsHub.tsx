@@ -55,10 +55,26 @@ const DIAGNOSIS_SEARCH_ROLES = [
   "cytotechnologist",
 ] as const;
 
+// Mirrors CAN_READ_UNRELEASED_WORK (CLINICIAN_FACING_ROLES) in the backend:
+// the correlation records are pathologists' QA work from before sign-out, so
+// any account holding one of these roles is refused them.
+const RELEASED_ONLY_ROLES = ["register", "clinician", "hospital"] as const;
+
+// Mirrors CAN_READ_CYTO_PATH_QC in backend app/core/roles.py.
+const CYTO_PATH_QC_ROLES = [
+  "admin",
+  "pathologist",
+  "senior_pathologist",
+  "cytotechnologist",
+  "lab_manager",
+] as const;
+
 const ReportAnalyticsHub: React.FC = () => {
   const [settings, setSettings] = useState<SystemSetting | null>(null);
   const { user } = useAuth();
   const canSearchDiagnoses = hasAnyRole(user, [...DIAGNOSIS_SEARCH_ROLES]);
+  const canReadCorrelations = !hasAnyRole(user, [...RELEASED_ONLY_ROLES]);
+  const canReadCytoPathQc = hasAnyRole(user, [...CYTO_PATH_QC_ROLES]);
 
   useEffect(() => {
     SystemSettingService.getSettings().then(setSettings).catch(() => {});
@@ -183,12 +199,12 @@ const ReportAnalyticsHub: React.FC = () => {
                     label: <span><StarOutlined style={{ marginRight: 6 }} />Slide Quality</span>,
                     children: <SlideQualityStatPage />,
                   },
-                  {
+                  ...(canReadCorrelations ? [{
                     key: "cyto-histo",
                     label: <span><LinkOutlined style={{ marginRight: 6 }} />Cyto-Histo Correlation</span>,
                     children: <CytoHistoCorrelationReport />,
-                  },
-                  ...(settings?.enable_cyto_path_qc ? [{
+                  }] : []),
+                  ...(settings?.enable_cyto_path_qc && canReadCytoPathQc ? [{
                     key: "cyto-path-concordance",
                     label: <span><TeamOutlined style={{ marginRight: 6 }} />Cyto–Path Concordance</span>,
                     children: <CytoPathConcordanceReport />,

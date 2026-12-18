@@ -4,11 +4,19 @@ from typing import Optional
 from datetime import date
 from app.db.database import get_db
 from app.dependencies.auth import get_current_user
-from app.core.roles import CAN_WRITE_REPORT
+from app.core.roles import CAN_READ_UNRELEASED_WORK, CAN_WRITE_REPORT
 from app.schemas.cyto_histo_correlation import CorrelationCreate, CorrelationUpdate
 import app.crud.cyto_histo_correlation as crud
 
-router = APIRouter(prefix="/cyto-histo-correlations", tags=["Cyto-Histo Correlation"])
+# Correlations are the pathologist's QA work: diagnosis snapshots taken while
+# a report is being written, and (surgical-context) every cyto case's current
+# diagnosis, signed out or not. Closed to accounts that only see signed-out
+# results, the front desk included; the write routes are pathologist-only.
+router = APIRouter(
+    prefix="/cyto-histo-correlations",
+    tags=["Cyto-Histo Correlation"],
+    dependencies=[Depends(CAN_READ_UNRELEASED_WORK)],
+)
 
 
 @router.get("")

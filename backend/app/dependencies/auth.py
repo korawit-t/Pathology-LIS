@@ -176,6 +176,48 @@ EXTERNAL_ROLES = {"clinician", "hospital"}
 CLINICIAN_FACING_ROLES = EXTERNAL_ROLES | {"register"}
 
 
+def sees_only_released_results(current_user: User) -> bool:
+    """True for an account that may only see a result once it is signed out
+    (any role in CLINICIAN_FACING_ROLES), the same test the out-lab PDF
+    endpoints make."""
+    roles = current_user.roles if isinstance(current_user.roles, list) else []
+    return bool(CLINICIAN_FACING_ROLES.intersection(roles))
+
+
+def assert_report_released(current_user: User, report_status) -> None:
+    """Refuse an unpublished surgical/gyne/non-gyne report to an account that
+    only sees signed-out results.
+
+    The report PDF routes are open to the referring side and were scoped to
+    its hospitals, but not to *when*: a draft, a report awaiting approval or a
+    cancelled one rendered as readily as a published one. The portal only
+    offers the button on published rows, which is a client-side check.
+    """
+    if report_status != "published" and sees_only_released_results(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This report is awaiting pathologist sign-off.",
+        )
+
+
+class NotForReleasedOnlyAccounts:
+    """Route dependency for what only exists before sign-out — a draft
+    preview, a diagnosis entry, the co-sign worklist, a tumor-registry entry
+    being coded. Refuses accounts that only see signed-out results
+    (sees_only_released_results).
+
+    The read roles (CAN_READ_REPORT and the cyto ones) include register,
+    which is internal staff, so InternalStaffOnly lets it through: without
+    this the front desk could read any case's draft diagnosis. Applied as
+    roles.CAN_READ_UNRELEASED_WORK, next to the route's read role.
+    """
+
+    def __call__(self, current_user: User = Depends(get_current_user)) -> User:
+        if sees_only_released_results(current_user):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+        return current_user
+
+
 def get_scoped_hospital_ids(current_user: User) -> Optional[Set[int]]:
     """None => unrestricted (internal staff). Otherwise the exact set of
     hospital ids this external-role user may access (possibly empty)."""

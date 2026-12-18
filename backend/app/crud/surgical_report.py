@@ -274,9 +274,12 @@ def get_all_reports_paginated(
 
 
 def get_reports_paginated(
-    db: Session, case_id: int, page: int = 1, size: int = 10, search: str = None
+    db: Session, case_id: int, page: int = 1, size: int = 10, search: str = None,
+    published_only: bool = False,
 ):
     query = db.query(SurgicalReport).filter(SurgicalReport.case_id == case_id)
+    if published_only:
+        query = query.filter(SurgicalReport.status == ReportStatus.PUBLISHED.value)
 
     if search:
         if search.startswith("status:"):

@@ -312,7 +312,9 @@ class TestSurgicalReportHospitalScoping:
         registrar, _ = admin_user
         hosp_a = make_hospital(db)
         case_a = make_bare_case(db, registrar_id=registrar.id, hospital=hosp_a)
-        report_a = _make_surgical_report(db, case_a)
+        # Published: a scoped account reads nothing unpublished
+        # (test_unpublished_reports_external.py).
+        report_a = _make_surgical_report(db, case_a, status="published")
 
         clinician, pwd = _make_scoped_staff_at_hospital(db, hosp_a.id)
         _login(client, clinician.username, pwd)
@@ -370,7 +372,9 @@ class TestGyneReportHospitalScoping:
         registrar, _ = admin_user
         hosp_a = make_hospital(db)
         case_a = make_bare_gyne_case(db, registrar_id=registrar.id, hospital=hosp_a)
-        report_a = _make_gyne_report(db, case_a)
+        # Published: a scoped account reads nothing unpublished
+        # (test_unpublished_reports_external.py).
+        report_a = _make_gyne_report(db, case_a, status="published")
 
         clinician, pwd = _make_scoped_staff_at_hospital(db, hosp_a.id)
         _login(client, clinician.username, pwd)
@@ -406,7 +410,9 @@ class TestNongyneReportHospitalScoping:
         registrar, _ = admin_user
         hosp_a = make_hospital(db)
         case_a = make_bare_nongyne_case(db, registrar_id=registrar.id, hospital=hosp_a)
-        report_a = _make_nongyne_report(db, case_a)
+        # Published: a scoped account reads nothing unpublished
+        # (test_unpublished_reports_external.py).
+        report_a = _make_nongyne_report(db, case_a, status="published")
 
         clinician, pwd = _make_scoped_staff_at_hospital(db, hosp_a.id)
         _login(client, clinician.username, pwd)
@@ -670,7 +676,12 @@ class TestSurgicalDiagnosisHospitalScoping:
     (which includes clinician/hospital) but were not hospital-scoped -- an
     external user could read another hospital's diagnoses by iterating ids.
     specimen/case use assert_hospital_scoped_access (403); patient history
-    filters the returned rows to the caller's hospitals."""
+    filters the returned rows to the caller's hospitals.
+
+    Since CAN_READ_UNRELEASED_WORK, a scoped account (it always holds a
+    clinician-facing role) is refused diagnosis entries outright, even its own
+    hospital's: they are the pathologist's work before sign-out. The scoping
+    stays as a second line."""
 
     def test_clinician_cannot_read_other_hospital_case_diagnoses(self, client, db, admin_user):
         registrar, _ = admin_user
@@ -681,13 +692,13 @@ class TestSurgicalDiagnosisHospitalScoping:
         _login(client, clinician.username, pwd)
         assert client.get(f"/surgical-diagnoses/case/{case_b.id}").status_code == 403
 
-    def test_clinician_can_read_own_hospital_case_diagnoses(self, client, db, admin_user):
+    def test_clinician_cannot_read_own_hospital_case_diagnoses_either(self, client, db, admin_user):
         registrar, _ = admin_user
         hosp_a = make_hospital(db)
         case_a = make_bare_case(db, registrar_id=registrar.id, hospital=hosp_a)
         clinician, pwd = _make_scoped_staff_at_hospital(db, hosp_a.id)
         _login(client, clinician.username, pwd)
-        assert client.get(f"/surgical-diagnoses/case/{case_a.id}").status_code == 200
+        assert client.get(f"/surgical-diagnoses/case/{case_a.id}").status_code == 403
 
     def test_clinician_cannot_read_other_hospital_specimen_diagnoses(self, client, db, admin_user):
         registrar, _ = admin_user
@@ -698,13 +709,13 @@ class TestSurgicalDiagnosisHospitalScoping:
         _login(client, clinician.username, pwd)
         assert client.get(f"/surgical-diagnoses/specimen/{specimen_b.id}").status_code == 403
 
-    def test_clinician_can_read_own_hospital_specimen_diagnoses(self, client, db, admin_user):
+    def test_clinician_cannot_read_own_hospital_specimen_diagnoses_either(self, client, db, admin_user):
         registrar, _ = admin_user
         hosp_a = make_hospital(db)
         _, specimen_a = make_signable_case(db, registrar_id=registrar.id, hospital=hosp_a)
         clinician, pwd = _make_scoped_staff_at_hospital(db, hosp_a.id)
         _login(client, clinician.username, pwd)
-        assert client.get(f"/surgical-diagnoses/specimen/{specimen_a.id}").status_code == 200
+        assert client.get(f"/surgical-diagnoses/specimen/{specimen_a.id}").status_code == 403
 
     def test_pathologist_can_read_any_hospital_case_diagnoses(self, client, db, admin_user, pathologist_user):
         registrar, _ = admin_user
@@ -715,24 +726,22 @@ class TestSurgicalDiagnosisHospitalScoping:
         # Internal staff are not hospital-scoped.
         assert client.get(f"/surgical-diagnoses/case/{case_b.id}").status_code == 200
 
-    def test_clinician_patient_history_excludes_other_hospital(self, client, db, admin_user):
+    def test_clinician_cannot_read_patient_diagnosis_history(self, client, db, admin_user):
         registrar, _ = admin_user
         patient = make_patient(db)
         hosp_a = make_hospital(db)
         hosp_b = make_hospital(db)
         case_a, spec_a = make_signable_case(db, registrar_id=registrar.id, hospital=hosp_a, patient=patient)
         case_b, spec_b = make_signable_case(db, registrar_id=registrar.id, hospital=hosp_b, patient=patient)
-        diag_a = _add_specimen_diagnosis(db, case_a, spec_a, "hospA")
-        diag_b = _add_specimen_diagnosis(db, case_b, spec_b, "hospB")
+        _add_specimen_diagnosis(db, case_a, spec_a, "hospA")
+        _add_specimen_diagnosis(db, case_b, spec_b, "hospB")
 
         clinician, pwd = _make_scoped_staff_at_hospital(db, hosp_a.id)
         _login(client, clinician.username, pwd)
 
         r = client.get(f"/surgical-diagnoses/patient/{patient.id}")
-        assert r.status_code == 200
-        ids = {d["id"] for d in r.json()}
-        assert diag_a.id in ids
-        assert diag_b.id not in ids
+        assert r.status_code == 403
+        assert "hospA" not in r.text and "hospB" not in r.text
 
     def test_internal_patient_history_sees_all_hospitals(self, client, db, admin_user, pathologist_user):
         registrar, _ = admin_user
