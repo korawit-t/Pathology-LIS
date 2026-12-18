@@ -258,6 +258,18 @@ UNRELEASED_WORK_ROUTES = [
     ("get", "/tumor-registries/1/suggest-preview"),
     ("post", "/tumor-registries/1/suggest"),
     ("get", "/tumor-registries/1"),
+    # Correlations: pathologists' QA records, with diagnosis snapshots taken
+    # before sign-out; surgical-context returns each cyto case's current
+    # diagnosis, signed out or not.
+    ("get", "/cyto-histo-correlations"),
+    ("get", "/cyto-histo-correlations/summary"),
+    ("get", "/cyto-histo-correlations/summary/cases"),
+    ("get", "/cyto-histo-correlations/hsil-discordant?result=agree"),
+    ("get", "/cyto-histo-correlations/by-nongyne-case/1"),
+    ("get", "/cyto-histo-correlations/by-gyne-case/1"),
+    ("get", "/cyto-histo-correlations/surgical-context/1?surgical_accession=S26-1"),
+    ("get", "/surgical-case-correlations"),
+    ("get", "/surgical-case-correlations/by-case/1"),
 ]
 
 
@@ -300,6 +312,15 @@ class TestRegisterSeesOnlyReleasedWork:
 
         assert client.get(f"/surgical-diagnoses/case/{case.id}").status_code == 200
         assert client.get("/surgical-reports/pending-cosign").status_code == 200
+        assert client.get("/cyto-histo-correlations/summary").status_code == 200
+        assert client.get(f"/surgical-case-correlations/by-case/{case.id}").status_code == 200
+
+    def test_other_lab_staff_still_read_correlations(self, client, db):
+        # The gate is about the front desk, not a new role list: histo kept
+        # its Cyto-Histo Correlation tab.
+        _login_as(client, db, ["histo"], make_hospital(db))
+
+        assert client.get("/cyto-histo-correlations").status_code == 200
 
     @pytest.mark.parametrize("kind", KINDS)
     def test_register_cannot_read_an_unpublished_report_by_id(self, client, db, admin_user, kind):

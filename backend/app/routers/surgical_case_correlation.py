@@ -4,16 +4,20 @@ from typing import Optional
 from datetime import date
 from app.db.database import get_db
 from app.dependencies.auth import get_current_user
-from app.core.roles import CAN_WRITE_REPORT
+from app.core.roles import CAN_READ_UNRELEASED_WORK, CAN_WRITE_REPORT
 from app.schemas.surgical_case_correlation import (
     SurgicalCaseCorrelationCreate,
     SurgicalCaseCorrelationUpdate,
 )
 import app.crud.surgical_case_correlation as crud
 
+# Correlations are the pathologist's QA work: diagnosis snapshots taken while
+# a report is being written. Closed to accounts that only see signed-out
+# results, the front desk included; the write routes are pathologist-only.
 router = APIRouter(
     prefix="/surgical-case-correlations",
     tags=["Surgical Case Correlation"],
+    dependencies=[Depends(CAN_READ_UNRELEASED_WORK)],
 )
 
 
