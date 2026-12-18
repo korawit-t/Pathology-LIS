@@ -16,7 +16,14 @@ from app.crud.slide_block_release import (
 from app.schemas.slide_block_release import SlideBlockReleaseCreate
 from app.models.slide_block_release import SlideBlockRelease
 
-from tests.factories import make_signable_case, make_bare_gyne_case, make_bare_nongyne_case
+from app.models.gyne_cyto_stain import GyneCytologyStain
+from app.models.nongyne_cyto_stain import NongyneCytologyStain
+from tests.factories import (
+    make_signable_case,
+    make_bare_gyne_case,
+    make_bare_nongyne_case,
+    make_anatomical_pathology_test,
+)
 
 
 def _reported_nongyne(db, registrar_id, cell_block_status=None):
@@ -31,14 +38,25 @@ def _reported_nongyne(db, registrar_id, cell_block_status=None):
     return case
 
 
-def _release(db, case, case_type, release_type, released_by_id, recipient="Dr. X"):
+def _release(db, case, case_type, release_type, released_by_id, recipient="Dr. X", requester=None):
     return create_release(
         db,
         SlideBlockReleaseCreate(
-            case_id=case.id, case_type=case_type, release_type=release_type, recipient_name=recipient
+            case_id=case.id,
+            case_type=case_type,
+            release_type=release_type,
+            recipient_name=recipient,
+            requester_name=requester,
         ),
         released_by_id=released_by_id,
     )
+
+
+def _add_slides(db, case, stain_model, count):
+    test = make_anatomical_pathology_test(db)
+    for n in range(1, count + 1):
+        db.add(stain_model(case_id=case.id, test_id=test.id, slide_no=n))
+    db.commit()
 
 
 class TestGenerateReleaseNo:
@@ -205,6 +223,17 @@ class TestCreateRelease:
         db.refresh(case)
         assert case.is_block_released is False
 
+    def test_requester_name_is_saved(self, db, admin_user):
+        registrar, _ = admin_user
+        case = _reported_nongyne(db, registrar.id)
+
+        release = _release(db, case, "NONGYNE_CYTO", "SLIDE", registrar.id,
+                           recipient="Courier A", requester="Dr. Somchai")
+
+        db.refresh(release)
+        assert release.requester_name == "Dr. Somchai"
+        assert release.recipient_name == "Courier A"
+
     def test_slide_release_on_nongyne_leaves_block_flag(self, db, admin_user):
         registrar, _ = admin_user
         case = _reported_nongyne(db, registrar.id, cell_block_status="ready")
@@ -321,3 +350,54 @@ class TestBuildReleaseFormData:
 
         assert data["block_nos"] == ""
         assert data["block_count"] == ""
+
+    def test_requester_signs_the_requester_box(self, db, admin_user):
+        registrar, _ = admin_user
+        case = _reported_nongyne(db, registrar.id)
+        release = _release(db, case, "NONGYNE_CYTO", "SLIDE", registrar.id,
+                           recipient="Courier A", requester="Dr. Somchai")
+
+        data = build_release_form_data(db, release.id)
+
+        assert data["requester_name"] == "Dr. Somchai"
+        assert data["recipient_name"] == "Courier A"
+
+    def test_requester_box_falls_back_to_the_recipient(self, db, admin_user):
+        # releases saved before requester_name was kept have only a recipient
+        registrar, _ = admin_user
+        case = _reported_nongyne(db, registrar.id)
+        release = _release(db, case, "NONGYNE_CYTO", "SLIDE", registrar.id, recipient="Courier A")
+
+        data = build_release_form_data(db, release.id)
+
+        assert data["requester_name"] == "Courier A"
+
+    @pytest.mark.parametrize(
+        "case_type,factory,stain_model",
+        [
+            ("GYNE_CYTO", make_bare_gyne_case, GyneCytologyStain),
+            ("NONGYNE_CYTO", make_bare_nongyne_case, NongyneCytologyStain),
+        ],
+    )
+    def test_cyto_slide_count_is_the_number_of_slides(self, db, admin_user, case_type, factory, stain_model):
+        # the form preview counts one slide per stain; the PDF used to print 1
+        registrar, _ = admin_user
+        case = factory(db, registrar_id=registrar.id)
+        case.is_reported = True
+        db.commit()
+        _add_slides(db, case, stain_model, 3)
+        release = _release(db, case, case_type, "SLIDE", registrar.id)
+
+        data = build_release_form_data(db, release.id)
+
+        assert data["cyto_slide_nos"] == case.accession_no
+        assert data["cyto_count"] == 3
+
+    def test_cyto_slide_count_left_blank_without_slides(self, db, admin_user):
+        registrar, _ = admin_user
+        case = _reported_nongyne(db, registrar.id)
+        release = _release(db, case, "NONGYNE_CYTO", "SLIDE", registrar.id)
+
+        data = build_release_form_data(db, release.id)
+
+        assert data["cyto_count"] == ""

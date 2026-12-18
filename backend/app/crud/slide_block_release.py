@@ -209,6 +209,7 @@ def create_release(
             case_type=obj_in.case_type,
             release_type=obj_in.release_type,
             recipient_name=obj_in.recipient_name,
+            requester_name=obj_in.requester_name,
             reference_doc_no=obj_in.reference_doc_no,
             remark=obj_in.remark,
             pathologist_id=obj_in.pathologist_id,
@@ -326,6 +327,7 @@ def build_release_form_data(db: Session, release_id: int) -> dict:
     special_block_codes: list[str] = []
     special_stain_names: list[str] = []
     cyto_slide_nos: list[str] = []
+    cyto_slide_count = 0
 
     if release.case_type == "SURGICAL":
         case = (
@@ -363,7 +365,7 @@ def build_release_form_data(db: Session, release_id: int) -> dict:
         CaseModel = CASE_MODEL_MAP[release.case_type]
         case = (
             db.query(CaseModel)
-            .options(joinedload(CaseModel.patient))
+            .options(joinedload(CaseModel.patient), selectinload(CaseModel.stains))
             .filter(CaseModel.id == release.case_id)
             .first()
         )
@@ -373,6 +375,8 @@ def build_release_form_data(db: Session, release_id: int) -> dict:
             patient_hn = case.hn or ""
             accession_no = case.accession_no
             cyto_slide_nos = [accession_no] if accession_no else []
+            # one stain row = one slide, the same count the release form shows
+            cyto_slide_count = len(case.stains)
             if release.case_type == "NONGYNE_CYTO" and has_cell_block(case):
                 block_codes = [cell_block_code(accession_no)]
 
@@ -405,6 +409,9 @@ def build_release_form_data(db: Session, release_id: int) -> dict:
         "accession_no": accession_no,
         "remark": release.remark or "",
         "recipient_name": release.recipient_name,
+        # The ผู้ขอ signature box: the requester, or the recipient on a release
+        # saved without one (requester_name used to be dropped on create).
+        "requester_name": release.requester_name or release.recipient_name,
         "reference_doc_no": release.reference_doc_no or "",
         "released_by_name": released_by_name,
         "pathologist_name": pathologist_name,
@@ -420,5 +427,5 @@ def build_release_form_data(db: Session, release_id: int) -> dict:
         "special_stain_names": ", ".join(special_stain_names) if special_stain_names else "",
         # Cytology slides
         "cyto_slide_nos": ", ".join(cyto_slide_nos) if show_slides and cyto_slide_nos else "",
-        "cyto_count": len(cyto_slide_nos) if show_slides and cyto_slide_nos else "",
+        "cyto_count": cyto_slide_count if show_slides and cyto_slide_count else "",
     }
