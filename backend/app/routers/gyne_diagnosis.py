@@ -12,7 +12,7 @@ from app.schemas.gyne_diagnosis import (
 from app.crud import gyne_diagnosis as crud
 from app.dependencies.auth import get_current_user, assert_hospital_scoped_access
 from app.models.user import User
-from app.core.roles import CAN_READ_GYNE_CYTO_REPORT, CAN_WRITE_GYNE_CYTO_REPORT
+from app.core.roles import CAN_READ_GYNE_CYTO_REPORT, CAN_READ_UNRELEASED_WORK, CAN_WRITE_GYNE_CYTO_REPORT
 from app.models.gyne_cyto_case import GyneCytologyCase
 
 router = APIRouter(
@@ -78,7 +78,7 @@ def update_existing_diagnosis(
 @router.get(
     "/case/{case_id}",
     response_model=GyneDiagnosisResponse | None,
-    dependencies=[Depends(CAN_READ_GYNE_CYTO_REPORT)],
+    dependencies=[Depends(CAN_READ_GYNE_CYTO_REPORT), Depends(CAN_READ_UNRELEASED_WORK)],
 )
 def read_current_diagnosis(case_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     case = db.query(GyneCytologyCase).filter(GyneCytologyCase.id == case_id).first()
@@ -90,7 +90,7 @@ def read_current_diagnosis(case_id: int, db: Session = Depends(get_db), current_
 @router.get(
     "/case/{case_id}/history",
     response_model=List[GyneDiagnosisResponse],
-    dependencies=[Depends(CAN_READ_GYNE_CYTO_REPORT)],
+    dependencies=[Depends(CAN_READ_GYNE_CYTO_REPORT), Depends(CAN_READ_UNRELEASED_WORK)],
 )
 def read_diagnosis_history(case_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     case = db.query(GyneCytologyCase).filter(GyneCytologyCase.id == case_id).first()

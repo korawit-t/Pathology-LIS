@@ -22,7 +22,8 @@ from app.models.user import User
 from app.models.gyne_cyto_report import GyneCytoReport
 from app.core.roles import (
     CAN_WRITE_GYNE_CYTO_REPORT,
-    CAN_READ_GYNE_CYTO_REPORT
+    CAN_READ_GYNE_CYTO_REPORT,
+    CAN_READ_UNRELEASED_WORK,
 )
 from app.dependencies.auth import (
     InternalStaffOnly,
@@ -128,9 +129,12 @@ def read_all_reports(
     status: Optional[str] = None,
     is_print: Optional[bool] = None,
     unprinted_first: bool = False,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """ดึงรายงานทั้งหมด (Pagination)"""
+    if sees_only_released_results(current_user):
+        status = "published"  # the print queue's own filter; nothing else is theirs to see
     return get_all_reports(
         db,
         skip=skip,
@@ -215,13 +219,16 @@ def read_report_history(case_id: int, db: Session = Depends(get_db), current_use
     case = db.query(GyneCytologyCase).filter(GyneCytologyCase.id == case_id).first()
     assert_hospital_scoped_access(current_user, case.hospital_id if case else None)
 
-    return get_reports_by_case(db, case_id=case_id)
+    reports = get_reports_by_case(db, case_id=case_id)
+    if sees_only_released_results(current_user):
+        reports = [r for r in reports if r.status == "published"]
+    return reports
 
 
 @router.get(
     "/pending-cosign",
     response_model=GyneCytoReportPagination,
-    dependencies=[Depends(CAN_READ_GYNE_CYTO_REPORT)],
+    dependencies=[Depends(CAN_READ_GYNE_CYTO_REPORT), Depends(CAN_READ_UNRELEASED_WORK)],
 )
 def read_pending_cosign_worklist_gyne(
     page: int = Query(1, ge=1),
@@ -246,6 +253,7 @@ def read_report(report_id: int, db: Session = Depends(get_db), current_user: Use
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
     assert_hospital_scoped_access(current_user, report.hospital_id)
+    assert_report_released(current_user, report.status)
     return report
 
 
@@ -281,7 +289,7 @@ def complete_review(
     )
 
 
-@router.post("/cases/{case_id}/preview-data", dependencies=[Depends(CAN_READ_GYNE_CYTO_REPORT)])
+@router.post("/cases/{case_id}/preview-data", dependencies=[Depends(CAN_READ_GYNE_CYTO_REPORT), Depends(CAN_READ_UNRELEASED_WORK)])
 def preview_report_data(case_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """ดูข้อมูลที่จะใช้ในรายงานก่อน Publish"""
     from app.models.gyne_cyto_case import GyneCytologyCase
@@ -323,7 +331,7 @@ def get_report_pdf(
     )
 
 
-@router.get("/cases/{case_id}/preview-pdf", dependencies=[Depends(CAN_READ_GYNE_CYTO_REPORT)])
+@router.get("/cases/{case_id}/preview-pdf", dependencies=[Depends(CAN_READ_GYNE_CYTO_REPORT), Depends(CAN_READ_UNRELEASED_WORK)])
 def preview_report_pdf(case_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """พรีวิวรายงาน PDF ก่อนส่งผล"""
     from app.crud.gyne_cyto_report import get_gyne_report_pdf

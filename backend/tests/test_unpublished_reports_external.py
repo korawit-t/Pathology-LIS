@@ -14,6 +14,12 @@ scoped to the account's hospitals but not to *when*:
 
 Accounts gated: CLINICIAN_FACING_ROLES (clinician, hospital, register), as on
 the out-lab PDF endpoints. Lab staff still preview unpublished reports.
+
+register is internal staff, so InternalStaffOnly let it through to every
+other report and diagnosis read as well: the report list, history and by-id
+JSON, draft previews, the co-sign worklists, diagnosis entries and
+tumor-registry coding. Those now hold back unpublished reports, or refuse
+outright where nothing published is served (CAN_READ_UNRELEASED_WORK).
 """
 
 import uuid
@@ -227,3 +233,111 @@ class TestSearchPublicAllPendingReason:
         row = self._search(client, case)
 
         assert (row["is_pending"], row["pending_reason"]) == (True, "IHC to follow")
+
+
+# Routes that only ever serve work before sign-out. The gate runs before the
+# route, so placeholder ids are enough.
+UNRELEASED_WORK_ROUTES = [
+    ("get", "/surgical-reports/pending-cosign"),
+    ("post", "/surgical-reports/cases/1/preview-pdf"),
+    ("post", "/surgical-reports/cases/1/preview-data"),
+    ("get", "/surgical-diagnoses/specimen/1"),
+    ("get", "/surgical-diagnoses/case/1"),
+    ("get", "/surgical-diagnoses/patient/1"),
+    ("get", "/gyne-cyto-reports/pending-cosign"),
+    ("post", "/gyne-cyto-reports/cases/1/preview-data"),
+    ("get", "/gyne-cyto-reports/cases/1/preview-pdf"),
+    ("get", "/gyne-diagnosis/case/1"),
+    ("get", "/gyne-diagnosis/case/1/history"),
+    ("get", "/nongyne-cyto-reports/pending-cosign"),
+    ("post", "/nongyne-cyto-reports/cases/1/preview-data"),
+    ("get", "/nongyne-cyto-reports/cases/1/preview-pdf"),
+    ("get", "/nongyne-diagnosis/case/1"),
+    ("get", "/nongyne-diagnosis/case/1/preview-pdf"),
+    ("get", "/nongyne-diagnosis/1/pdf"),
+    ("get", "/tumor-registries/1/suggest-preview"),
+    ("post", "/tumor-registries/1/suggest"),
+    ("get", "/tumor-registries/1"),
+]
+
+
+@pytest.fixture
+def tumor_registry_on(db):
+    """Switched off, the tumor-registry routes refuse everyone with their own
+    403, which would hide whether the gate refused register."""
+    from app.models.system_setting import SystemSetting
+
+    setting = db.query(SystemSetting).first()
+    created = setting is None
+    if created:
+        setting = SystemSetting()
+        db.add(setting)
+    was = setting.tumor_registry_enabled
+    setting.tumor_registry_enabled = True
+    db.commit()
+    yield
+    if created:
+        db.delete(setting)
+    else:
+        setting.tumor_registry_enabled = was
+    db.commit()
+
+
+class TestRegisterSeesOnlyReleasedWork:
+    @pytest.mark.parametrize("method,url", UNRELEASED_WORK_ROUTES)
+    def test_register_is_refused_work_before_sign_out(self, client, db, tumor_registry_on, method, url):
+        _login_as(client, db, ["register"], make_hospital(db))
+
+        r = client.request(method.upper(), url, json={} if method == "post" else None)
+
+        assert r.status_code == 403, r.text
+        assert r.json()["detail"] == "Access denied."
+
+    def test_lab_staff_still_read_diagnosis_entries(self, client, db, admin_user):
+        hospital = make_hospital(db)
+        case = _case(db, "surgical", admin_user[0], hospital)
+        _login_as(client, db, ["pathologist"], hospital)
+
+        assert client.get(f"/surgical-diagnoses/case/{case.id}").status_code == 200
+        assert client.get("/surgical-reports/pending-cosign").status_code == 200
+
+    @pytest.mark.parametrize("kind", KINDS)
+    def test_register_cannot_read_an_unpublished_report_by_id(self, client, db, admin_user, kind):
+        hospital = make_hospital(db)
+        case = _case(db, kind, admin_user[0], hospital)
+        draft = _report(db, kind, case, "DRAFT")
+        published = _report(db, kind, case, "PUBLISHED")
+        _login_as(client, db, ["register"], hospital)
+
+        assert client.get(f"{KINDS[kind][3]}/{draft.id}").status_code == 403
+        assert client.get(f"{KINDS[kind][3]}/{published.id}").status_code == 200
+
+    @pytest.mark.parametrize("kind", KINDS)
+    def test_case_report_history_lists_only_published_reports_for_register(self, client, db, admin_user, kind):
+        # What the accession page's case detail lists, each with a View button.
+        hospital = make_hospital(db)
+        case = _case(db, kind, admin_user[0], hospital)
+        published = _report(db, kind, case, "PUBLISHED", **({"version_no": 1} if kind == "surgical" else {}))
+        draft = _report(db, kind, case, "DRAFT", **({"version_no": 2} if kind == "surgical" else {}))
+
+        def history_ids():
+            body = client.get(f"{KINDS[kind][3]}/cases/{case.id}").json()
+            return {r["id"] for r in (body["items"] if kind == "surgical" else body)}
+
+        _login_as(client, db, ["register"], hospital)
+        assert history_ids() == {published.id}
+
+        _login_as(client, db, ["pathologist"], hospital)
+        assert history_ids() == {published.id, draft.id}
+
+    @pytest.mark.parametrize("kind", KINDS)
+    def test_report_list_gives_register_published_reports_only(self, client, db, admin_user, kind):
+        hospital = make_hospital(db)
+        _report(db, kind, _case(db, kind, admin_user[0], hospital), "DRAFT")
+        _login_as(client, db, ["register"], hospital)
+
+        url = "/surgical-reports/all" if kind == "surgical" else KINDS[kind][3]
+        r = client.get(url, params={"status": "draft"})
+
+        assert r.status_code == 200, r.text
+        assert {i["status"] for i in r.json()["items"]} <= {"published"}

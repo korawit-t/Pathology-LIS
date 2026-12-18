@@ -32,7 +32,7 @@ from app.dependencies.auth import (
 )
 from app.models.user import User
 from app.models.nongyne_cyto_report import NongyneCytoReport
-from app.core.roles import CAN_WRITE_NONGYNE_CYTO_REPORT, CAN_READ_NONGYNE_CYTO_REPORT
+from app.core.roles import CAN_WRITE_NONGYNE_CYTO_REPORT, CAN_READ_NONGYNE_CYTO_REPORT, CAN_READ_UNRELEASED_WORK
 from pydantic import BaseModel
 from app.crud.report_archive import get_nongyne_archive
 from app.schemas.archive import ArchivePage
@@ -93,7 +93,10 @@ def read_all_reports(
     is_print: Optional[bool] = None,
     unprinted_first: bool = False,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
+    if sees_only_released_results(current_user):
+        status = "published"  # the print queue's own filter; nothing else is theirs to see
     return get_all_reports(
         db,
         skip=skip,
@@ -170,10 +173,13 @@ def read_report_history(case_id: int, db: Session = Depends(get_db), current_use
     case = db.query(NongyneCytologyCase).filter(NongyneCytologyCase.id == case_id).first()
     assert_hospital_scoped_access(current_user, case.hospital_id if case else None)
 
-    return get_reports_by_case(db, case_id=case_id)
+    reports = get_reports_by_case(db, case_id=case_id)
+    if sees_only_released_results(current_user):
+        reports = [r for r in reports if r.status == "published"]
+    return reports
 
 
-@router.get("/pending-cosign", response_model=NongyneCytoReportPagination)
+@router.get("/pending-cosign", response_model=NongyneCytoReportPagination, dependencies=[Depends(CAN_READ_UNRELEASED_WORK)])
 def read_pending_cosign_worklist_nongyne(
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
@@ -192,10 +198,11 @@ def read_report(report_id: int, db: Session = Depends(get_db), current_user: Use
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
     assert_hospital_scoped_access(current_user, report.hospital_id)
+    assert_report_released(current_user, report.status)
     return report
 
 
-@router.post("/cases/{case_id}/preview-data")
+@router.post("/cases/{case_id}/preview-data", dependencies=[Depends(CAN_READ_UNRELEASED_WORK)])
 def preview_report_data(case_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     from app.models.nongyne_cyto_case import NongyneCytologyCase
 
@@ -208,7 +215,7 @@ def preview_report_data(case_id: int, db: Session = Depends(get_db), current_use
     return data
 
 
-@router.get("/cases/{case_id}/preview-pdf")
+@router.get("/cases/{case_id}/preview-pdf", dependencies=[Depends(CAN_READ_UNRELEASED_WORK)])
 def preview_report_pdf(
     case_id: int,
     db: Session = Depends(get_db),

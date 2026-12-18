@@ -1,4 +1,4 @@
-from app.dependencies.auth import InternalStaffOnly, RoleChecker
+from app.dependencies.auth import InternalStaffOnly, NotForReleasedOnlyAccounts, RoleChecker
 
 # --- กลุ่มสิทธิ์สำหรับการเข้าถึงข้อมูล (Access) ---
 CAN_ACCESS_PATIENT = RoleChecker(
@@ -26,6 +26,11 @@ CAN_ACCESS_GROSSING_ASSIST = RoleChecker(["admin", "lab_manager", "gross", "path
 # --- กลุ่มสิทธิ์สำหรับการจัดการรายงาน (Reporting) ---
 CAN_WRITE_REPORT = RoleChecker(["admin", "pathologist", "senior_pathologist"])
 CAN_READ_REPORT = RoleChecker(["admin", "lab_manager", "pathologist", "senior_pathologist", "register", "hospital", "clinician"])
+# Added next to a read role on routes that serve work before sign-out (draft
+# previews, diagnosis entries, co-sign worklists, tumor-registry coding). The
+# read roles include register, the front desk, which only ever sees a result
+# once it is published, like the referring side (CLINICIAN_FACING_ROLES).
+CAN_READ_UNRELEASED_WORK = NotForReleasedOnlyAccounts()
 
 # Attaching the PDF an external lab sent back is clerical work — whoever opens
 # the envelope does it. Kept separate from CAN_WRITE_REPORT because that gate
