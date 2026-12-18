@@ -49,6 +49,7 @@ interface CheckResult {
   patient_name?: string;
   is_slide_released?: boolean;
   is_block_released?: boolean;
+  has_cell_block?: boolean; // non-gyne: the case has a cell block to release
 }
 
 const CASE_TYPE_LABEL: Record<string, string> = {
@@ -255,7 +256,9 @@ const SlideBlockReleasePage: React.FC = () => {
                   </Text>
                 </Text>
               </Space>
-              {checkResult.case_type === "SURGICAL" && (
+              {(checkResult.case_type === "SURGICAL" ||
+                (checkResult.case_type === "NONGYNE_CYTO" &&
+                  (checkResult.has_cell_block || checkResult.is_block_released))) && (
                 <Space size={4}>
                   {checkResult.is_block_released ? (
                     <CheckCircleFilled style={{ color: "#52c41a" }} />

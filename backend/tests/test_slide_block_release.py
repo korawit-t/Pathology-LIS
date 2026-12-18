@@ -19,6 +19,28 @@ from app.models.slide_block_release import SlideBlockRelease
 from tests.factories import make_signable_case, make_bare_gyne_case, make_bare_nongyne_case
 
 
+def _reported_nongyne(db, registrar_id, cell_block_status=None):
+    """A reported non-gyne case; with cell_block_status it also has a cell block
+    in that state ("pending", "ready", "failed", ...)."""
+    case = make_bare_nongyne_case(db, registrar_id=registrar_id)
+    case.is_reported = True
+    if cell_block_status:
+        case.is_cell_block = True
+        case.cell_block_status = cell_block_status
+    db.commit()
+    return case
+
+
+def _release(db, case, case_type, release_type, released_by_id, recipient="Dr. X"):
+    return create_release(
+        db,
+        SlideBlockReleaseCreate(
+            case_id=case.id, case_type=case_type, release_type=release_type, recipient_name=recipient
+        ),
+        released_by_id=released_by_id,
+    )
+
+
 class TestGenerateReleaseNo:
     def test_first_of_the_year(self, db):
         db.query(SlideBlockRelease).delete()
@@ -70,6 +92,27 @@ class TestVerifyAccessionForRelease:
 
         result = verify_accession_for_release(db, case.accession_no)
         assert result["case_type"] == "NONGYNE_CYTO"
+        assert result["is_block_released"] is False
+        assert result["has_cell_block"] is False
+        assert result["cell_block_status"] is None
+
+    def test_nongyne_with_cell_block_can_release_it(self, db, admin_user):
+        registrar, _ = admin_user
+        case = _reported_nongyne(db, registrar.id, cell_block_status="ready")
+
+        result = verify_accession_for_release(db, case.accession_no)
+
+        assert result["has_cell_block"] is True
+        assert result["cell_block_status"] == "ready"
+
+    def test_nongyne_failed_cell_block_is_not_releasable(self, db, admin_user):
+        registrar, _ = admin_user
+        case = _reported_nongyne(db, registrar.id, cell_block_status="failed")
+
+        result = verify_accession_for_release(db, case.accession_no)
+
+        assert result["has_cell_block"] is False
+        assert result["cell_block_status"] == "failed"
 
     def test_not_found_raises_404(self, db):
         with pytest.raises(HTTPException) as exc:
@@ -114,23 +157,63 @@ class TestCreateRelease:
         assert case.is_slide_released is True
         assert case.is_block_released is True
 
-    def test_block_release_on_gyne_does_not_set_any_case_flag(self, db, admin_user):
+    @pytest.mark.parametrize("release_type", ["BLOCK", "BOTH"])
+    def test_block_release_on_gyne_is_refused(self, db, admin_user, release_type):
         registrar, _ = admin_user
         case = make_bare_gyne_case(db, registrar_id=registrar.id)
         case.is_reported = True
         db.commit()
 
-        release = create_release(
-            db,
-            SlideBlockReleaseCreate(
-                case_id=case.id, case_type="GYNE_CYTO", release_type="BLOCK", recipient_name="Dr. X"
-            ),
-            released_by_id=registrar.id,
-        )
+        with pytest.raises(HTTPException) as exc:
+            _release(db, case, "GYNE_CYTO", release_type, registrar.id)
 
-        assert release.id is not None
+        assert exc.value.status_code == 400
+        assert db.query(SlideBlockRelease).filter_by(case_id=case.id, case_type="GYNE_CYTO").count() == 0
         db.refresh(case)
-        assert case.is_slide_released is False  # BLOCK-only request, Gyne has no block concept
+        assert case.is_slide_released is False
+
+    def test_cell_block_release_sets_nongyne_block_flag_only(self, db, admin_user):
+        registrar, _ = admin_user
+        case = _reported_nongyne(db, registrar.id, cell_block_status="ready")
+
+        _release(db, case, "NONGYNE_CYTO", "BLOCK", registrar.id)
+
+        db.refresh(case)
+        assert case.is_block_released is True
+        assert case.is_slide_released is False
+
+    def test_both_release_sets_both_flags_for_nongyne_with_cell_block(self, db, admin_user):
+        registrar, _ = admin_user
+        case = _reported_nongyne(db, registrar.id, cell_block_status="ready")
+
+        _release(db, case, "NONGYNE_CYTO", "BOTH", registrar.id)
+
+        db.refresh(case)
+        assert case.is_block_released is True
+        assert case.is_slide_released is True
+
+    @pytest.mark.parametrize("cell_block_status", [None, "failed"])
+    def test_block_release_on_nongyne_without_cell_block_is_refused(self, db, admin_user, cell_block_status):
+        registrar, _ = admin_user
+        case = _reported_nongyne(db, registrar.id, cell_block_status=cell_block_status)
+
+        with pytest.raises(HTTPException) as exc:
+            _release(db, case, "NONGYNE_CYTO", "BLOCK", registrar.id)
+
+        assert exc.value.status_code == 400
+        assert db.query(SlideBlockRelease).filter_by(case_id=case.id, case_type="NONGYNE_CYTO").count() == 0
+        db.refresh(case)
+        assert case.is_block_released is False
+
+    def test_slide_release_on_nongyne_leaves_block_flag(self, db, admin_user):
+        registrar, _ = admin_user
+        case = _reported_nongyne(db, registrar.id, cell_block_status="ready")
+
+        _release(db, case, "NONGYNE_CYTO", "SLIDE", registrar.id)
+
+        db.refresh(case)
+        assert case.is_slide_released is True
+        assert case.is_block_released is False
 
 
 class TestDeleteReleaseRecomputesFlags:
@@ -170,6 +253,18 @@ class TestDeleteReleaseRecomputesFlags:
         assert case.is_slide_released is False
         assert case.is_block_released is False
 
+    def test_nongyne_block_flag_recomputed_on_delete(self, db, admin_user):
+        registrar, _ = admin_user
+        case = _reported_nongyne(db, registrar.id, cell_block_status="ready")
+        block = _release(db, case, "NONGYNE_CYTO", "BLOCK", registrar.id, recipient="A")
+        _release(db, case, "NONGYNE_CYTO", "SLIDE", registrar.id, recipient="B")
+
+        delete_release(db, block.id)
+
+        db.refresh(case)
+        assert case.is_block_released is False
+        assert case.is_slide_released is True  # the slide release still stands
+
     def test_missing_release_returns_false(self, db):
         assert delete_release(db, 999999) is False
 
@@ -205,3 +300,24 @@ class TestBuildReleaseFormData:
 
         assert data["patient_hn"] == case.hn
         assert data["accession_no"] == case.accession_no
+
+    def test_nongyne_cell_block_release_fills_the_block_row(self, db, admin_user):
+        registrar, _ = admin_user
+        case = _reported_nongyne(db, registrar.id, cell_block_status="ready")
+        release = _release(db, case, "NONGYNE_CYTO", "BOTH", registrar.id)
+
+        data = build_release_form_data(db, release.id)
+
+        assert data["block_nos"] == f"{case.accession_no} (Cell block)"
+        assert data["block_count"] == 1
+        assert data["cyto_slide_nos"] == case.accession_no
+
+    def test_nongyne_slide_release_leaves_the_block_row_empty(self, db, admin_user):
+        registrar, _ = admin_user
+        case = _reported_nongyne(db, registrar.id, cell_block_status="ready")
+        release = _release(db, case, "NONGYNE_CYTO", "SLIDE", registrar.id)
+
+        data = build_release_form_data(db, release.id)
+
+        assert data["block_nos"] == ""
+        assert data["block_count"] == ""

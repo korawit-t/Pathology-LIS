@@ -31,6 +31,22 @@ CASE_MODEL_MAP = {
     "NONGYNE_CYTO": NongyneCytologyCase,
 }
 
+# Case types that have a block to release, and so an is_block_released flag:
+# surgical paraffin blocks, and a non-gyne case's cell block. Gyne has none.
+BLOCK_CASE_TYPES = ("SURGICAL", "NONGYNE_CYTO")
+
+
+def has_cell_block(case: NongyneCytologyCase) -> bool:
+    """The non-gyne case has a cell block to release: one was ordered and its
+    preparation did not fail."""
+    return bool(case.is_cell_block) and case.cell_block_status != "failed"
+
+
+def cell_block_code(accession_no: str) -> str:
+    """How a non-gyne cell block is named on the release form — the case has
+    at most one, labelled with the case's accession no."""
+    return f"{accession_no} (Cell block)"
+
 
 def generate_release_no(db: Session) -> str:
     year = local_now().strftime("%Y")
@@ -154,12 +170,14 @@ def verify_accession_for_release(db: Session, accession_no: str) -> dict:
             "patient_cid": nongyne.patient.cid if nongyne.patient else None,
             "case_type": "NONGYNE_CYTO",
             "is_slide_released": bool(nongyne.is_slide_released),
-            "is_block_released": False,
+            "is_block_released": bool(nongyne.is_block_released),
             "specimens": [],
             "stains": [
                 {"name": s.test.name if s.test else "Unknown", "status": s.status}
                 for s in nongyne.stains
             ],
+            "has_cell_block": has_cell_block(nongyne),
+            "cell_block_status": nongyne.cell_block_status if nongyne.is_cell_block else None,
         }
 
     raise HTTPException(status_code=404, detail=f"Case {accession_no} not found")
@@ -168,6 +186,22 @@ def verify_accession_for_release(db: Session, accession_no: str) -> dict:
 def create_release(
     db: Session, obj_in: SlideBlockReleaseCreate, released_by_id: int
 ) -> SlideBlockRelease:
+    case_model = CASE_MODEL_MAP[obj_in.case_type]
+    target = db.get(case_model, obj_in.case_id)
+    releases_block = obj_in.release_type in ("BLOCK", "BOTH")
+
+    if releases_block:
+        if obj_in.case_type not in BLOCK_CASE_TYPES:
+            raise HTTPException(
+                status_code=400,
+                detail="Gyne cytology cases have no block to release",
+            )
+        if obj_in.case_type == "NONGYNE_CYTO" and (target is None or not has_cell_block(target)):
+            raise HTTPException(
+                status_code=400,
+                detail="This case has no cell block to release",
+            )
+
     try:
         db_release = SlideBlockRelease(
             release_no=generate_release_no(db),
@@ -185,12 +219,10 @@ def create_release(
         db.flush()
 
         # อัปเดต flag บน case
-        case_model = CASE_MODEL_MAP[obj_in.case_type]
-        target = db.query(case_model).get(obj_in.case_id)
         if target:
             if obj_in.release_type in ("SLIDE", "BOTH"):
                 target.is_slide_released = True
-            if obj_in.release_type in ("BLOCK", "BOTH") and obj_in.case_type == "SURGICAL":
+            if releases_block:
                 target.is_block_released = True
 
         db.commit()
@@ -258,7 +290,7 @@ def delete_release(db: Session, release_id: int) -> bool:
         if target:
             if not has_slide:
                 target.is_slide_released = False
-            if not has_block and case_type == "SURGICAL":
+            if not has_block and case_type in BLOCK_CASE_TYPES:
                 target.is_block_released = False
 
         db.commit()
@@ -341,9 +373,11 @@ def build_release_form_data(db: Session, release_id: int) -> dict:
             patient_hn = case.hn or ""
             accession_no = case.accession_no
             cyto_slide_nos = [accession_no] if accession_no else []
+            if release.case_type == "NONGYNE_CYTO" and has_cell_block(case):
+                block_codes = [cell_block_code(accession_no)]
 
     # Determine what to show based on release_type
-    show_blocks = release.release_type in ("BLOCK", "BOTH") and release.case_type == "SURGICAL"
+    show_blocks = release.release_type in ("BLOCK", "BOTH") and release.case_type in BLOCK_CASE_TYPES
     show_slides = release.release_type in ("SLIDE", "BOTH")
 
     released_by = release.released_by
