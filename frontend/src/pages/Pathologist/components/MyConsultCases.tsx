@@ -4,7 +4,7 @@ import {
 } from "antd";
 import {
   SearchOutlined, ReloadOutlined, ClockCircleOutlined,
-  CheckCircleOutlined, SyncOutlined,
+  CheckCircleOutlined, SyncOutlined, FilePdfOutlined,
 } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import dayjs from "dayjs";
@@ -43,6 +43,21 @@ const CONSULT_TAG: Record<string, { color: string; icon: React.ReactNode }> = {
   processing: { color: "processing", icon: <SyncOutlined /> },
   received:   { color: "success",    icon: <CheckCircleOutlined /> },
 };
+
+export const AWAITING_REVIEW_LABEL = "Awaiting review of external result";
+
+/** The external lab's PDF is on file and no pathologist has approved it yet
+ *  (the round's `result_received`). The case-level consult_status reads
+ *  "processing" for that and for slides still out at the lab alike, so tell
+ *  them apart by the PDF and approval the case caches from its latest round. */
+export const isAwaitingConsultReview = (c: SurgicalCase) =>
+  c.consult_status === "processing" && !!c.consult_pdf_path && !c.consult_pdf_approved_at;
+
+const AwaitingReviewTag: React.FC = () => (
+  <Tag color="gold" icon={<FilePdfOutlined />}>
+    {AWAITING_REVIEW_LABEL}
+  </Tag>
+);
 
 interface Props {
   pathologistId?: number;
@@ -115,8 +130,9 @@ const MyConsultCases: React.FC<Props> = ({ pathologistId, onSelectCase, onCountC
     {
       title: "Case Status",
       dataIndex: "status",
-      width: 140,
-      render: (v) => <Tag>{v || "—"}</Tag>,
+      width: 230,
+      render: (v, r) =>
+        isAwaitingConsultReview(r) ? <AwaitingReviewTag /> : <Tag>{v || "—"}</Tag>,
     },
     {
       // The round sits here, not in Accession No.: the accession is the case's
@@ -124,15 +140,19 @@ const MyConsultCases: React.FC<Props> = ({ pathologistId, onSelectCase, onCountC
       // not a new case.
       title: "Consult",
       dataIndex: "consult_status",
-      width: 190,
+      width: 270,
       render: (v: string, r) => {
         const cfg = CONSULT_TAG[v] ?? { color: "default", icon: null };
         return (
           <Space size={4}>
             <ConsultRoundTag consultNo={r.consult_no} />
-            <Tag color={cfg.color} icon={cfg.icon}>
-              {v || "—"}
-            </Tag>
+            {isAwaitingConsultReview(r) ? (
+              <AwaitingReviewTag />
+            ) : (
+              <Tag color={cfg.color} icon={cfg.icon}>
+                {v || "—"}
+              </Tag>
+            )}
           </Space>
         );
       },
