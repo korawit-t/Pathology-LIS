@@ -244,6 +244,33 @@ class TestBadFiles:
         assert calls == []
 
 
+class TestSymlinks:
+    """A symlink on the HIS's share could point at a file inside the backend's
+    container; it is never followed."""
+
+    def test_a_symlink_in_the_folder_is_never_read(self, db, tmp_path, tmp_path_factory, scan):
+        no = labno()
+        target = write(tmp_path_factory.mktemp("outside"), "target.txt", line(no), when=local_now())
+        os.symlink(target, tmp_path / f"LN{no}.TXT")
+        scan()
+        scan()
+        assert orders_for(db, no) == []
+        assert file_row(db, f"LN{no}.TXT") is None
+
+    def test_a_file_swapped_for_a_symlink_after_listing_is_not_followed(
+        self, db, tmp_path, tmp_path_factory, parser
+    ):
+        no = labno()
+        target = write(tmp_path_factory.mktemp("outside"), "target.txt", line(no), when=local_now())
+        os.symlink(target, tmp_path / f"LN{no}.TXT")
+        st = target.stat()
+        scanner._read_file(
+            db, str(tmp_path), f"LN{no}.TXT", (st.st_mtime_ns, st.st_size), parser, local_now()
+        )
+        assert orders_for(db, no) == []
+        assert file_row(db, f"LN{no}.TXT") is None
+
+
 class TestFolderState:
     def test_an_unreadable_folder_is_reported_until_it_comes_back(self, tmp_path, parser, state):
         missing = tmp_path / "not-mounted"

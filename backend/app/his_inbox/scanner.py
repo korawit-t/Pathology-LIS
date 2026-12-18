@@ -91,21 +91,34 @@ def parse_text(parser: FileParser, filename: str, text: str) -> Tuple[List[Tuple
 
 
 def _list_files(directory: str, parser: FileParser) -> Dict[str, Signature]:
-    """Signature of every file in `directory` the parser claims. Raises
-    OSError when the folder itself can't be listed."""
+    """Signature of every regular file in `directory` the parser claims.
+    Symlinks are skipped: one placed on the share could point at a file
+    inside this container. Raises OSError when the folder itself can't be
+    listed."""
     found: Dict[str, Signature] = {}
     with os.scandir(directory) as entries:
         for entry in entries:
             if not parser.filename_pattern.match(entry.name):
                 continue
             try:
-                if not entry.is_file():
+                if not entry.is_file(follow_symlinks=False):
                     continue
-                st = entry.stat()
+                st = entry.stat(follow_symlinks=False)
             except OSError:
                 continue  # vanished between listing and stat
             found[entry.name] = (st.st_mtime_ns, st.st_size)
     return found
+
+
+# A file listed as regular can be swapped for a symlink before it is read:
+# O_NOFOLLOW makes that open fail (ELOOP) instead of following it. Windows
+# has no O_NOFOLLOW, and needs O_BINARY so the bytes are read untranslated.
+_OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+
+
+def _read_bytes(path: str) -> bytes:
+    with os.fdopen(os.open(path, _OPEN_FLAGS), "rb") as f:
+        return f.read()
 
 
 def _read_file(
@@ -113,8 +126,7 @@ def _read_file(
 ) -> None:
     mtime_ns, size = sig
     try:
-        with open(os.path.join(directory, name), "rb") as f:
-            data = f.read()
+        data = _read_bytes(os.path.join(directory, name))
     except OSError as e:
         logger.warning("HIS file inbox: could not read %s (%s)", name, e.strerror or e)
         return
