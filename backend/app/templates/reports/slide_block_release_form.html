@@ -292,6 +292,9 @@
       เป็นผู้รับผิดชอบในการสูญหายของสไลด์และบล็อกพาราฟินที่ท่านนำออกไป
       จึงเรียนมาเพื่อทราบ
     </div>
+    <p style="margin:8px 0 0;">
+      ชื่อผู้รับ <span class="val">{{ recipient_name or '' }}</span>
+    </p>
 
     <!-- ═══ Signatures ═══ -->
     <div class="sig-row">
@@ -309,8 +312,8 @@
       <div class="sig-box">
         <div class="sig-line"></div>
         <div class="sig-name">
-          {% if recipient_name %}
-          <span>({{ recipient_name }})</span>
+          {% if requester_name %}
+          <span>({{ requester_name }})</span>
           {% else %}
           <span>(............................................)</span>
           {% endif %}

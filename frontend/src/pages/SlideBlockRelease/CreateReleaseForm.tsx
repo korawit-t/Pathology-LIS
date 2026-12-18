@@ -66,6 +66,9 @@ interface VerifiedCase {
   is_block_released: boolean;
   specimens: SpecimenInfo[];
   stains: StainInfo[];
+  // Non-gyne only: the case has a cell block that can be released
+  has_cell_block?: boolean;
+  cell_block_status?: string | null;
 }
 
 interface Props {
@@ -91,14 +94,35 @@ const RELEASE_TYPE_COLOR: Record<string, string> = {
   BOTH: "green",
 };
 
+// Same colours as the Cell Block Tracking page
+const CELL_BLOCK_STATUS_COLOR: Record<string, string> = {
+  pending: "orange",
+  processing: "blue",
+  ready: "green",
+  failed: "red",
+};
+
+// Surgical paraffin blocks, or a non-gyne case's cell block — gyne has none.
+// Mirrors BLOCK_CASE_TYPES / has_cell_block in app/crud/slide_block_release.py.
+function canReleaseBlock(verifiedCase: VerifiedCase): boolean {
+  if (verifiedCase.case_type === "SURGICAL") return true;
+  return verifiedCase.case_type === "NONGYNE_CYTO" && !!verifiedCase.has_cell_block;
+}
+
+// Same name as cell_block_code() in app/crud/slide_block_release.py.
+const cellBlockCode = (accessionNo: string) => `${accessionNo} (Cell block)`;
+
 // ─── Helper: classify stains from specimens ───────────────────────────────────
 function classifyStains(verifiedCase: VerifiedCase, releaseType: string) {
   const showBlocks =
     (releaseType === "BLOCK" || releaseType === "BOTH") &&
-    verifiedCase.case_type === "SURGICAL";
+    canReleaseBlock(verifiedCase);
   const showSlides = releaseType === "SLIDE" || releaseType === "BOTH";
 
   const blockCodes: string[] = [];
+  if (verifiedCase.case_type === "NONGYNE_CYTO" && verifiedCase.has_cell_block) {
+    blockCodes.push(cellBlockCode(verifiedCase.accession_no));
+  }
   const heCodes: string[] = [];
   const specialCodes: string[] = [];
   const specialNames: string[] = [];
@@ -313,7 +337,7 @@ const CreateReleaseForm: React.FC<Props> = ({ onBack, onSuccess }) => {
   };
 
   const releaseTypeOptions =
-    verifiedCase?.case_type === "SURGICAL"
+    verifiedCase && canReleaseBlock(verifiedCase)
       ? [
           { label: "Slide only", value: "SLIDE" },
           { label: "Block only", value: "BLOCK" },
@@ -430,7 +454,8 @@ const CreateReleaseForm: React.FC<Props> = ({ onBack, onSuccess }) => {
                         ? "Released"
                         : "Not released"}
                     </Tag>
-                    {verifiedCase.case_type === "SURGICAL" && (
+                    {(canReleaseBlock(verifiedCase) ||
+                      verifiedCase.is_block_released) && (
                       <Tag
                         color={
                           verifiedCase.is_block_released
@@ -495,6 +520,37 @@ const CreateReleaseForm: React.FC<Props> = ({ onBack, onSuccess }) => {
                           ))}
                         </div>
                       ))}
+                    </div>
+                  )}
+
+                {verifiedCase.case_type === "NONGYNE_CYTO" &&
+                  verifiedCase.cell_block_status && (
+                    <div style={{ marginTop: 16 }}>
+                      <Text type="secondary">
+                        <ExperimentOutlined /> Cell Block
+                      </Text>
+                      <div style={{ marginTop: 6, paddingLeft: 4 }}>
+                        <Tag
+                          color={verifiedCase.has_cell_block ? "blue" : "default"}
+                          style={{ marginBottom: 4 }}
+                        >
+                          {cellBlockCode(verifiedCase.accession_no)}
+                        </Tag>
+                        <Tag
+                          color={
+                            CELL_BLOCK_STATUS_COLOR[verifiedCase.cell_block_status] ??
+                            "default"
+                          }
+                          style={{ marginBottom: 4 }}
+                        >
+                          {verifiedCase.cell_block_status}
+                        </Tag>
+                        {!verifiedCase.has_cell_block && (
+                          <Text type="secondary" style={{ fontSize: 12 }}>
+                            Preparation failed — no block to release
+                          </Text>
+                        )}
+                      </div>
                     </div>
                   )}
 

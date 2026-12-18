@@ -34,10 +34,14 @@ class CaseVerifyResponse(BaseModel):
     patient_cid: Optional[str] = None
     case_type: Literal["SURGICAL", "GYNE_CYTO", "NONGYNE_CYTO"]
     is_slide_released: bool
-    is_block_released: bool  # always False for non-Surgical
+    is_block_released: bool  # always False for Gyne (no block to release)
     # Physical materials
     specimens: List[SpecimenInfo] = []   # Surgical only
     stains: List[StainInfo] = []         # Gyne / NonGyne only
+    # NonGyne only: the case has a cell block that can be released
+    # (is_cell_block and its preparation did not fail)
+    has_cell_block: bool = False
+    cell_block_status: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 

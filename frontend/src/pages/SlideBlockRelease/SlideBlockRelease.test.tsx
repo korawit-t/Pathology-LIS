@@ -94,8 +94,8 @@ describe("SlideBlockRelease accession check", () => {
     expect(screen.getByText("Not released")).toBeInTheDocument();
   });
 
-  it("asks about blocks only for surgical cases", async () => {
-    // cytology ไม่มีบล็อกพาราฟิน จึงไม่ควรมีบรรทัดสถานะบล็อกให้สับสน
+  it("leaves the block line out for a gyne case", async () => {
+    // gyne ไม่มีบล็อก จึงไม่ควรมีบรรทัดสถานะบล็อกให้สับสน
     mocked(SlideBlockReleaseService.verifyAccession).mockResolvedValue({
       accession_no: "C26-00002",
       case_type: "GYNE",
@@ -108,6 +108,39 @@ describe("SlideBlockRelease accession check", () => {
 
     await screen.findByText("C26-00002");
     expect(screen.queryByText("Not released")).toBeNull();
+  });
+
+  it("asks about the cell block for a non-gyne case that has one", async () => {
+    mocked(SlideBlockReleaseService.verifyAccession).mockResolvedValue({
+      accession_no: "N26-00003",
+      case_type: "NONGYNE_CYTO",
+      patient_name: "นาย วิชัย ศรีสุข",
+      is_slide_released: true,
+      is_block_released: false,
+      has_cell_block: true,
+    });
+    renderPage();
+    checkAccession("N26-00003");
+
+    await screen.findByText("N26-00003");
+    expect(screen.getByText(/^Block:/)).toBeInTheDocument();
+    expect(screen.getByText("Not released")).toBeInTheDocument();
+  });
+
+  it("leaves the block line out for a non-gyne case without a cell block", async () => {
+    mocked(SlideBlockReleaseService.verifyAccession).mockResolvedValue({
+      accession_no: "N26-00004",
+      case_type: "NONGYNE_CYTO",
+      patient_name: "นาย วิชัย ศรีสุข",
+      is_slide_released: true,
+      is_block_released: false,
+      has_cell_block: false,
+    });
+    renderPage();
+    checkAccession("N26-00004");
+
+    await screen.findByText("N26-00004");
+    expect(screen.queryByText(/^Block:/)).toBeNull();
   });
 
   it("shows the server's reason when the case cannot be released", async () => {

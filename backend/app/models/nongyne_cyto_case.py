@@ -80,6 +80,10 @@ class NongyneCytologyCase(Base):
     consult_report_out_at = Column(DateTime, nullable=True)
     consult_pdf_received_at = Column(DateTime, nullable=True)
     is_slide_released = Column(Boolean, default=False, index=True)
+    # เบิก cell block ออกไปแล้ว (ผ่านหน้า Slide/Block Release) — ตั้งได้เฉพาะเคสที่มี cell block
+    is_block_released = Column(
+        Boolean, default=False, server_default="false", nullable=False, index=True
+    )
 
     # --- Cell Block Preparation ---
     is_cell_block = Column(Boolean, default=False, index=True)
