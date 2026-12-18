@@ -93,6 +93,21 @@ async def upload_logo(
 
 TEMPLATES_DIR = Path(__file__).parent.parent / "templates" / "reports"
 
+
+def _template_path(template_name: str) -> Path:
+    """The report template a request names, or 400 when the name leaves the
+    templates folder. The anchor is checked before resolve(), which on Windows
+    would already have opened a UNC name (see storage_paths.same_anchor)."""
+    root = TEMPLATES_DIR.resolve()
+    joined = root / template_name
+    if not storage_paths.same_anchor(joined, root):
+        raise HTTPException(status_code=400, detail="Invalid template name")
+    template_path = joined.resolve()
+    if not template_path.is_relative_to(root):
+        raise HTTPException(status_code=400, detail="Invalid template name")
+    return template_path
+
+
 REPORT_TYPE_DEFAULTS = {
     "surgical": "surgical_report_template.html",
     "gyne":     "gyne_cyto_report_template.html",
@@ -152,9 +167,7 @@ def preview_report_template(report_type: str, template_name: str, db: Session = 
 
     if report_type not in REPORT_TYPE_DEFAULTS:
         raise HTTPException(status_code=400, detail="Invalid report_type")
-    template_path = (TEMPLATES_DIR / template_name).resolve()
-    if not template_path.is_relative_to(TEMPLATES_DIR.resolve()):
-        raise HTTPException(status_code=400, detail="Invalid template name")
+    template_path = _template_path(template_name)
     if not template_path.exists() or not template_name.startswith(REPORT_TYPE_PREFIXES[report_type]):
         raise HTTPException(status_code=404, detail="Template file not found")
 
@@ -263,9 +276,7 @@ def set_report_template(payload: ReportTemplateSet, slug: str = "master", db: Se
     """Set the active report template for one report type."""
     if payload.report_type not in REPORT_TYPE_DEFAULTS:
         raise HTTPException(status_code=400, detail="Invalid report_type")
-    template_path = (TEMPLATES_DIR / payload.template_name).resolve()
-    if not template_path.is_relative_to(TEMPLATES_DIR.resolve()):
-        raise HTTPException(status_code=400, detail="Invalid template name")
+    template_path = _template_path(payload.template_name)
     if not template_path.exists() or not payload.template_name.startswith(REPORT_TYPE_PREFIXES[payload.report_type]):
         raise HTTPException(status_code=404, detail="Template file not found")
     update_data = SystemSettingUpdate(**{f"{payload.report_type}_report_template": payload.template_name})

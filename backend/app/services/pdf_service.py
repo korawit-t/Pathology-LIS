@@ -10,7 +10,7 @@ from weasyprint import HTML
 from weasyprint.text.fonts import FontConfiguration
 from weasyprint.urls import URLFetcher
 
-from app.utils.storage_paths import get_upload_root
+from app.utils.storage_paths import get_upload_root, same_anchor
 
 try:
     from pypdf import PdfWriter
@@ -54,10 +54,17 @@ class _ReportURLFetcher(URLFetcher):
         parts = urlsplit(url)
         scheme = parts.scheme.lower()
         if scheme == "file":
-            path = Path(url2pathname(parts.path)).resolve()
+            # file:////host/share/x reaches here with an empty netloc. Its
+            # anchor is checked before resolve(), which on Windows would
+            # already have opened the share (see storage_paths.same_anchor).
+            raw = Path(url2pathname(parts.path))
+            roots = _allowed_file_roots()
             if parts.netloc not in ("", "localhost") or not any(
-                path.is_relative_to(root) for root in _allowed_file_roots()
+                same_anchor(raw, root) for root in roots
             ):
+                raise ValueError(f"Report may not load {url}")
+            path = raw.resolve()
+            if not any(path.is_relative_to(root) for root in roots):
                 raise ValueError(f"Report may not load {url}")
         elif scheme != "data":
             raise ValueError(f"Report may not load {url}")

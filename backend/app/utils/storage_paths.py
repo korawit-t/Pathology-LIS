@@ -51,15 +51,33 @@ def get_upload_root() -> Path:
     return Path(settings.UPLOAD_ROOT).resolve()
 
 
+def same_anchor(path: PurePath, root: PurePath) -> bool:
+    """Whether `path` is on the same drive or share as `root`, judged from the
+    text alone. Check it before Path.resolve() on any path a request supplied.
+
+    On Windows, resolving a UNC path (\\\\host\\share\\x, or //host/share/x)
+    opens it, and opening it makes this machine connect to that host over SMB
+    and sign in as the account running the backend: anyone on the LAN could
+    collect that account's NTLM hash, though the containment check after
+    resolve() refuses the path. Joining such a path onto the root replaces the
+    root, drive and all, so a different anchor is what gives it away. (On
+    Linux the only other anchor is "//", which opens nothing.)"""
+    return path.anchor.casefold() == root.anchor.casefold()
+
+
 def resolve(key: str) -> Path:
     """Absolute path of the file a stored key names.
 
     Raises InvalidStorageKey for an empty key or one that escapes the root
-    (`..`, an absolute path elsewhere, a symlink pointing out)."""
+    (`..`, an absolute path elsewhere, a symlink pointing out, another drive
+    or share)."""
     if not key:
         raise InvalidStorageKey("Empty storage key")
     root = get_upload_root()
-    path = (root / key.removeprefix(STORAGE_URL_PREFIX)).resolve()
+    joined = root / key.removeprefix(STORAGE_URL_PREFIX)
+    if not same_anchor(joined, root):
+        raise InvalidStorageKey(f"Storage key is on another drive or share: {key!r}")
+    path = joined.resolve()
     if not path.is_relative_to(root):
         raise InvalidStorageKey(f"Storage key resolves outside the upload root: {key!r}")
     return path
