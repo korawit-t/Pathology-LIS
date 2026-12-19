@@ -20,6 +20,7 @@ from app.crud.organization import resolve_lab_header
 from app.crud.system_setting import get_settings as get_system_settings
 from app.crud.surgical_report_builder import get_consult_pdf_thumbnails_base64
 from app.services.pdf_service import generate_consult_cover_pdf
+from app.utils.case_patch_guard import take_status
 
 try:
     from pypdf import PdfWriter
@@ -395,6 +396,8 @@ def update_gyne_case(
                 user_id=actor_id,
                 attempted=f"patch_status:{new_status}",
             )
+    # Every other status is refused too, only without the QC audit entry.
+    take_status(db_obj, update_data)
 
     readonly_fields = ["id", "accession_no", "registrar_id", "registered_at"]
 

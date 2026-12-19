@@ -265,7 +265,9 @@ class CompleteReviewRequest(BaseModel):
     consult_reason: Optional[str] = None
 
 
-@router.post("/cases/{case_id}/complete-review")
+# Agreeing publishes the report, so it re-checks the second factor as /publish
+# does.
+@router.post("/cases/{case_id}/complete-review", dependencies=[Depends(require_step_up)])
 def complete_review(
     case_id: int,
     payload: CompleteReviewRequest,

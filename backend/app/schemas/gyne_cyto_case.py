@@ -118,19 +118,16 @@ class GyneCytologyCaseUpdate(BaseModel):
     pathologist_id: Optional[int] = None
     cytotechnologist_id: Optional[int] = None
     is_express: Optional[bool] = None
-    bethesda_category: Optional[str] = None
-    has_malignancy: Optional[bool] = None
-    is_satisfied_specimen: Optional[bool] = None
-    is_reported: Optional[bool] = None
+    # bethesda_category, has_malignancy, is_satisfied_specimen, is_reported,
+    # out_lab_result_uploaded_at and consult_report_out_at are deliberately
+    # not here: the diagnosis, the publish and the upload endpoint write them.
     is_out_lab_consult: Optional[bool] = None
     is_out_lab: Optional[bool] = None
     # out_lab_result_pdf_path / consult_pdf_path are deliberately not here:
     # only the upload endpoints may set them, since the download, replace and
     # clear endpoints open or delete whatever file they name.
-    out_lab_result_uploaded_at: Optional[datetime] = None
     consult_status: Optional[str] = None
     consult_reason: Optional[str] = None
-    consult_report_out_at: Optional[datetime] = None
     consult_pdf_received_at: Optional[datetime] = None
 
     medical_scheme_id: Optional[int] = None

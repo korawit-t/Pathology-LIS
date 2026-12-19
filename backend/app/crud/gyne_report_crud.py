@@ -8,6 +8,7 @@ from app.crud.gyne_cyto_report import outstanding_signatures_detail
 from app.models.system_setting import SystemSetting
 from app.models.user import User
 from app.schemas.report_approval import ReportApproveRequest
+from app.utils.report_approval import APPROVE_ACTIONS, REJECT_ACTIONS, assert_awaiting_approval
 from app.utils.time import local_now
 
 
@@ -35,7 +36,7 @@ def process_gyne_report_approval(
     # Approving a report that isn't pending would publish one a reviewer sent
     # back (a Disagree leaves it in draft) without the correction or a fresh
     # review.
-    if action in ["APPROVE", "APPROVED"] and db_report.status != GyneReportStatus.PENDING_APPROVAL:
+    if action in APPROVE_ACTIONS and db_report.status != GyneReportStatus.PENDING_APPROVAL:
         deny(
             db,
             status_code=409,
@@ -46,12 +47,13 @@ def process_gyne_report_approval(
             attempted=f"approval:{action}",
             report_status=getattr(db_report.status, "value", db_report.status),
         )
+    assert_awaiting_approval(db_report, action)
 
     # Note: GyneCytoReport doesn't currently have a separate Log table like Surgical.
     # We could add one, but for now we'll just update the status.
     # If the user wants audit logs for Gyne, we should create a GyneReportApprovalLog table.
 
-    if action in ["APPROVE", "APPROVED"]:
+    if action in APPROVE_ACTIONS:
         settings = db.query(SystemSetting).first()
         if settings and settings.require_all_gyne_sign:
             pending = (
@@ -113,7 +115,7 @@ def process_gyne_report_approval(
                 db_case.status = "published"
                 db_case.report_at = now
 
-    elif action in ["REJECT", "REQUEST_CHANGES"]:
+    elif action in REJECT_ACTIONS:
         db_report.status = GyneReportStatus.DRAFT
 
         if db_report.case_id is not None:

@@ -311,7 +311,8 @@ class TestTheSiteDecidesWhetherToAsk:
 
 
 class TestEveryGuardedEndpoint:
-    """The guard is applied to four endpoints. Testing one proves one.
+    """The guard is applied to every endpoint that releases a result, and to
+    settings. Testing one proves one.
 
     Report sign-out is the reason step-up exists at all — settings was the
     additional case, not the motivating one. Dropping the dependency from a
@@ -328,6 +329,16 @@ class TestEveryGuardedEndpoint:
         ("post", "/surgical-reports/999999/finalize-snapshot"),
         ("post", "/gyne-cyto-reports/999999/publish"),
         ("post", "/nongyne-cyto-reports/999999/publish"),
+        # These release a result as finally as the three above and were
+        # missed until the 2026-12-19 route scan. The first signs a case out
+        # exactly as finalize-snapshot does.
+        ("post", "/surgical-diagnoses/999999/finalize"),
+        ("post", "/approvals/surgical/999999"),
+        ("post", "/approvals/gyne/999999"),
+        ("post", "/approvals/nongyne/999999"),
+        ("post", "/gyne-cyto-reports/cases/999999/complete-review"),
+        ("post", "/gyne-cytology/999999/outlab-test-result/approve"),
+        ("post", "/molecular-cases/999999/finalize"),
         ("patch", SETTINGS_URL),
     ]
 

@@ -367,6 +367,11 @@ def update_case_info(
     assert_hospital_scoped_access(current_user, db_case.hospital_id)
     if case_in.hospital_id is not None:
         assert_hospital_scoped_access(current_user, case_in.hospital_id)
+    # The diagnosis pages save these two with the case. They are part of the
+    # result, so changing one takes the role that writes the report.
+    for flag in ("has_malignancy", "has_critical"):
+        if flag in case_in.model_fields_set and bool(getattr(case_in, flag)) != bool(getattr(db_case, flag)):
+            CAN_WRITE_NONGYNE_CYTO_REPORT(current_user)
 
     return crud.update_nongyne_case(db=db, db_obj=db_case, obj_in=case_in, user_id=current_user.id)
 

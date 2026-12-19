@@ -19,6 +19,7 @@ from app.dependencies.auth import (
     get_scoped_hospital_ids,
 )
 from app.core.roles import CAN_WRITE_REPORT, CAN_READ_REPORT, CAN_READ_UNRELEASED_WORK
+from app.dependencies.step_up import require_step_up
 from app.models.surgical_case import SurgicalCase
 from app.models.surgical_specimen import SurgicalSpecimen
 from app.core.roles import CAN_MANAGE_SETTINGS
@@ -188,7 +189,9 @@ def save_bulk_draft(
 
 @router.post(
     "/{case_id}/finalize",  # เปลี่ยนเป็น POST เพราะมีการสร้าง Snapshot
-    dependencies=[Depends(CAN_WRITE_REPORT)],
+    # Signs the case out exactly as /surgical-reports/{id}/finalize-snapshot
+    # does, so it asks for the second factor the same way.
+    dependencies=[Depends(CAN_WRITE_REPORT), Depends(require_step_up)],
 )
 def finalize_case_endpoint(
     case_id: int,

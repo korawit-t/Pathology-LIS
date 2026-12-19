@@ -1,7 +1,7 @@
 # app/schemas/surgical_case.py
 from typing import Optional, List
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.enums.quality_enum import QualityEnum
 from app.schemas.surgical_specimen import (
     SurgicalSpecimenCreate,
@@ -52,6 +52,18 @@ class SurgicalCaseCreate(SurgicalCaseBase):
     # รองรับการส่งชิ้นเนื้อมาพร้อมการสร้างเคส (Bulk Create Specimens)
     specimens: List[SurgicalSpecimenCreate] = []
 
+    @field_validator("status")
+    @classmethod
+    def _starts_at_registration(cls, value: Optional[str]) -> str:
+        """A case is registered, or registered into extended fixation. Any
+        later status belongs to the step that gives it (see
+        app/utils/case_patch_guard.py)."""
+        if value is None:
+            return "registered"
+        if value not in ("registered", "formalin_fixing"):
+            raise ValueError("a new case can only be 'registered' or 'formalin_fixing'")
+        return value
+
 
 class SurgicalCaseUpdate(BaseModel):
     hn: Optional[str] = None
@@ -77,16 +89,16 @@ class SurgicalCaseUpdate(BaseModel):
     medical_scheme_id: Optional[int] = None
 
     # Workflow Flags
+    # is_processed, is_slide_prepped, is_reported, report_at, has_malignancy,
+    # has_critical, is_pending, pending_reason, discard_status and
+    # consult_report_out_at are deliberately not here: processing, the
+    # diagnosis form, sign-out and the disposal batch write them. The
+    # registration form used to send the first three as false on every edit,
+    # which un-reported a signed-out case. is_grossed and status are the
+    # grossing screen's; see crud.surgical_case.update_case.
     is_extended_fix: Optional[bool] = None
     is_grossed: Optional[bool] = None
-    is_processed: Optional[bool] = None
-    is_slide_prepped: Optional[bool] = None
-    is_reported: Optional[bool] = None
 
-    has_malignancy: Optional[bool] = None
-    has_critical: Optional[bool] = None
-    is_pending: Optional[bool] = None
-    pending_reason: Optional[str] = None
     is_out_lab_consult: Optional[bool] = None
     consult_status: Optional[str] = None
     # consult_pdf_path is deliberately not here: only the upload endpoint may
@@ -94,10 +106,7 @@ class SurgicalCaseUpdate(BaseModel):
     # whatever file it names. Nor are consult_pdf_approved_by_id/_at: the
     # approver is printed on the consult cover as its signature, so only
     # POST /{id}/consult-pdf/approve records one, as the caller.
-    consult_report_out_at: Optional[datetime] = None
     consult_pdf_received_at: Optional[datetime] = None
-    report_at: Optional[datetime] = None
-    discard_status: Optional[bool] = None
 
     model_config = ConfigDict(from_attributes=True)
 

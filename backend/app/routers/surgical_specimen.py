@@ -9,13 +9,11 @@ from app.schemas.surgical_specimen import (
     SurgicalSpecimenCreate,
     AdditionalSectionsRequest,
 )
+from app.core.roles import CAN_GROSS
 from app.crud import surgical_specimen as crud_specimen
 from app.dependencies.auth import get_current_user, RoleChecker
 from app.models.user import User
 from app.models.surgical_specimen import SurgicalSpecimen
-
-# กำหนดสิทธิ์
-CAN_GROSS = RoleChecker(["pathologist", "gross", "admin", "lab_manager"])
 
 router = APIRouter(prefix="/surgical-specimens", tags=["Surgical Specimens"])
 

@@ -28,5 +28,7 @@ class SendToPathologistRequest(BaseModel):
     """Cytotech hands a non-gyne case to a pathologist."""
 
     pathologist_id: int
-    status: Optional[str] = None
+    # Sent where the lab doesn't use slide dispatch, the step that would
+    # otherwise set it. The only status this hand-off may give a case.
+    status: Optional[Literal["slide sent"]] = None
     signers: Optional[list] = None

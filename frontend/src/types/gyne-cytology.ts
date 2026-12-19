@@ -120,7 +120,6 @@ export interface GyneCytologyCaseCreate {
 }
 
 export interface GyneCytologyCaseUpdate extends Partial<GyneCytologyCaseCreate> {
-  status?: string;
   // null, not just undefined: clearing an assignment has to be sent explicitly
   // or the backend's exclude_unset dump leaves the old value in place.
   cytotechnologist_id?: number | null;
@@ -134,7 +133,6 @@ export interface GyneCytologyCaseUpdate extends Partial<GyneCytologyCaseCreate> 
   consult_status?: string;
   consult_reason?: string | null;
   consult_pdf_received_at?: string | null;
-  consult_report_out_at?: string | null;
   slide_quality?: string;
   stain_quality?: string;
   quality_comment?: string;

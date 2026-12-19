@@ -18,6 +18,7 @@ from app.dependencies.auth import (
     get_current_user,
     get_scoped_hospital_ids,
 )
+from app.dependencies.step_up import require_step_up
 from app.models.user import User
 from app.utils.storage_paths import resolve_stored_file
 from app.schemas.molecular_case import (
@@ -203,6 +204,10 @@ def get_molecular_case(
     if not case:
         raise HTTPException(status_code=404, detail="Molecular case not found")
     _assert_case_in_scope(case, current_user)
+    # Whoever may write the result keeps it whatever other roles they hold:
+    # the result editor loads from here and saves back what it was given.
+    if not CAN_WRITE_REPORT.allows(current_user):
+        case = _without_unreleased_result(case, current_user)
     return case
 
 
@@ -217,7 +222,13 @@ def update_molecular_case(case_id: int, payload: MolecularCaseUpdate, db: Sessio
     return case
 
 
-@router.post("/{case_id}/finalize", response_model=MolecularCaseResponse, dependencies=[Depends(CAN_WRITE_REPORT)])
+@router.post(
+    "/{case_id}/finalize",
+    response_model=MolecularCaseResponse,
+    # Releases the result to the clinician: same second-factor check as the
+    # other sign-outs.
+    dependencies=[Depends(CAN_WRITE_REPORT), Depends(require_step_up)],
+)
 def finalize_molecular_case(
     case_id: int,
     payload: MolecularCaseFinalize,
@@ -301,14 +312,15 @@ def _assert_result_released(case: dict, current_user: User) -> None:
 
 
 def _without_unreleased_result(case: dict, current_user: User) -> dict:
-    """The list's side of _assert_result_released.
+    """What _assert_result_released is for the PDFs, for the JSON.
 
     The list is what the results portal calls, and it carried each case's
     draft result_text and the out-lab PDF's stored path, which /storage would
     serve: the referring side could read a result before sign-out without
     touching either PDF endpoint. Blanked, not left out, so the row still
     shows the case and its status. Safe for the lab's own screens: the result
-    editor reloads the case through GET /{case_id}, not from this list."""
+    editor reloads the case through GET /{case_id}, which leaves the result
+    in for anyone who may write it."""
     if case.get("status") == "reported":
         return case
     if CLINICIAN_FACING_ROLES.intersection(current_user.roles or []):

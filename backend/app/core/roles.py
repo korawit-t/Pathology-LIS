@@ -22,6 +22,9 @@ CAN_ACCESS_SURGICAL_BLOCK = RoleChecker(
     ["admin", "lab_manager", "gross", "pathologist", "senior_pathologist"]
 )
 CAN_ACCESS_GROSSING_ASSIST = RoleChecker(["admin", "lab_manager", "gross", "pathologist"])
+# Recording gross work: the descriptions, and the case status that moves with
+# them up to "grossed" (crud.surgical_case.update_case).
+CAN_GROSS = RoleChecker(["pathologist", "gross", "admin", "lab_manager"])
 
 # --- กลุ่มสิทธิ์สำหรับการจัดการรายงาน (Reporting) ---
 CAN_WRITE_REPORT = RoleChecker(["admin", "pathologist", "senior_pathologist"])

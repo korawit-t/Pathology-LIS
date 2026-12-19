@@ -8,6 +8,7 @@ from app.models.surgical_report import (
 )  # 🚩 เพิ่ม ReportSigner
 from app.schemas.report_approval import ReportApproveRequest
 from app.models.user import User
+from app.utils.report_approval import APPROVE_ACTIONS, REJECT_ACTIONS, assert_awaiting_approval
 from app.utils.time import local_now
 from app.models.surgical_case import SurgicalCase
 from app.models.surgical_diagnosis import (
@@ -28,6 +29,7 @@ def process_report_approval(
 
     action = req.action.upper().strip()
     now = local_now()
+    assert_awaiting_approval(db_report, action)
 
     # 1. บันทึก Log
     approval_log = ReportApprovalLog(
@@ -52,7 +54,7 @@ def process_report_approval(
         existing_signer.agreement = req.agreement
         existing_signer.agreement_note = req.agreement_note
 
-    if action in ["APPROVE", "APPROVED"]:
+    if action in APPROVE_ACTIONS:
         db_report.status = ReportStatus.PUBLISHED
         db_report.approved_at = now
         db_report.published_at = now
@@ -83,7 +85,7 @@ def process_report_approval(
             payload_snapshot=build_surgical_export_payload(db_report),
         )
 
-    elif action in ["REJECT", "REQUEST_CHANGES"]:
+    elif action in REJECT_ACTIONS:
         db_report.status = ReportStatus.DRAFT
         # หมายเหตุ: Model SurgicalReport ควรมีฟิลด์ comment หรือเก็บไว้ใน Log
 
