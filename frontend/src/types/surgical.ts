@@ -183,6 +183,7 @@ export interface SurgicalCaseCreatePayload {
 }
 
 export interface SurgicalCaseUpdatePayload extends Partial<SurgicalCaseCreatePayload> {
+  // Only the grossing screen may move this, and only up to "grossed".
   status?: string;
   pathologist_id?: number;
   gross_examiner_id?: number;
@@ -190,18 +191,14 @@ export interface SurgicalCaseUpdatePayload extends Partial<SurgicalCaseCreatePay
   gross_at?: string;
   is_extended_fix?: boolean;
   is_grossed?: boolean;
-  is_reported?: boolean;
   is_out_lab_consult?: boolean;
   consult_status?: string;
   consult_reason?: string | null;
-  consult_report_out_at?: string | null;
   consult_pdf_received_at?: string | null;
+  // No is_reported, has_malignancy, has_critical, is_pending...: the server
+  // ignores them here. The diagnosis form and sign-out write them.
   // No consult_pdf_approved_*: the server takes the approver only from
   // SurgicalCaseService.approveConsultPdf, as whoever calls it.
-  has_malignancy?: boolean;
-  has_critical?: boolean;
-  is_pending?: boolean;
-  pending_reason?: string;
 }
 
 export interface SurgicalSpecimen {

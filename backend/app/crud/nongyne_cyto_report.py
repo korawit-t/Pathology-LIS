@@ -2,6 +2,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from datetime import datetime, date
 from zoneinfo import ZoneInfo
+from app.utils.report_approval import APPROVE_ACTIONS, REJECT_ACTIONS, assert_awaiting_approval
 from app.utils.time import local_now
 from app.utils.signatures import reconcile_signatures
 from app.utils.storage_paths import find_for_report
@@ -722,8 +723,9 @@ def process_nongyne_report_approval(
 
     action = req.action.upper().strip()
     now = local_now()
+    assert_awaiting_approval(db_report, action)
 
-    if action in ["APPROVE", "APPROVED"]:
+    if action in APPROVE_ACTIONS:
         settings = db.query(SystemSetting).first()
         if settings and settings.require_all_non_gyne_sign:
             pending = (
@@ -796,7 +798,7 @@ def process_nongyne_report_approval(
                     pathologist_id=db_report.pathologist_id,
                 )
 
-    elif action in ["REJECT", "REQUEST_CHANGES"]:
+    elif action in REJECT_ACTIONS:
         db_report.status = NongyneReportStatus.DRAFT
 
         if db_report.case_id is not None:

@@ -13,6 +13,7 @@ from app.models.specimen_template import SpecimenTemplate
 from app.schemas.nongyne_cyto_case import NongyneCytologyCaseCreate, NongyneCytologyCaseUpdate
 from app.crud import cyto_path_correlation as cyto_path_qc
 from app.crud.nongyne_diagnosis import verify_signers_on_save
+from app.utils.case_patch_guard import take_status
 
 
 def _get_next_nongyne_accession_no(db: Session) -> str:
@@ -317,6 +318,7 @@ def update_nongyne_case(
     user_id: int | None = None,
 ):
     update_data = obj_in.model_dump(exclude_unset=True)
+    take_status(db_obj, update_data)
 
     readonly_fields = ["id", "accession_no", "registrar_id", "registered_at"]
 

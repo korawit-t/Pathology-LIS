@@ -247,19 +247,18 @@ const SurgicalCaseFormModal: React.FC<SurgicalCaseFormModalProps> = ({
       const registerId = currentUser.id;
       const formattedValues = {
         ...values,
-        registrar_id: registerId || 1,
-        ...(!editingId && {
-          status: values.is_extended_fix ? "formalin_fixing" : "registered",
-        }),
+        // Registration decides the status only for a new case. On an edit it
+        // is left out: the case may have moved on since the form was opened.
+        status: editingId
+          ? undefined
+          : values.is_extended_fix
+            ? "formalin_fixing"
+            : "registered",
+        ...(!editingId && { registrar_id: registerId || 1 }),
         // ป้องกัน undefined สำหรับ boolean
-        is_formalin_fixed: !!values.is_formalin_fixed,
         is_extended_fix: !!values.is_extended_fix,
         is_express: !!values.is_express,
         is_frozen_section: !!values.is_frozen_section,
-        is_grossed: !!values.is_grossed,
-        is_processed: !!values.is_processed,
-        is_slide_prepped: !!values.is_slide_prepped,
-        is_reported: !!values.is_reported,
 
         clinical_diagnosis: editableToRichText(
           values.clinical_diagnosis as string | null | undefined,

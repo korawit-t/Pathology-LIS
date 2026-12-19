@@ -14,6 +14,7 @@ from app.schemas.gyne_cyto_report import GyneCytoReportResponse
 from app.schemas.nongyne_cyto_report import NongyneCytoReportResponse, NongyneCytoReportPagination
 from app.crud import report_crud, gyne_report_crud, nongyne_cyto_report as nongyne_report_crud
 from app.dependencies.auth import get_current_user, check_password_status
+from app.dependencies.step_up import require_step_up
 from app.core.roles import CAN_APPROVE, CAN_APPROVE_GYNE_CYTO, CAN_APPROVE_NONGYNE_CYTO
 
 
@@ -24,8 +25,11 @@ router = APIRouter(
 )
 
 
+# Approving publishes the report, so these three re-check the second factor the
+# way the sign-out routes do (see app/dependencies/step_up.py).
 @router.post(
     "/surgical/{report_id}",
+    dependencies=[Depends(require_step_up)],
     response_model=SurgicalReportResponse,
     status_code=status.HTTP_200_OK,
 )
@@ -53,6 +57,7 @@ def process_surgical_report_decision(
 
 @router.post(
     "/gyne/{report_id}",
+    dependencies=[Depends(require_step_up)],
     response_model=GyneCytoReportResponse,
     status_code=status.HTTP_200_OK,
 )
@@ -80,6 +85,7 @@ def process_gyne_report_decision(
 
 @router.post(
     "/nongyne/{report_id}",
+    dependencies=[Depends(require_step_up)],
     response_model=NongyneCytoReportResponse,
     status_code=status.HTTP_200_OK,
 )

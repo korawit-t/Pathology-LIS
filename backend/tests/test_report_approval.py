@@ -570,3 +570,44 @@ class TestNongyneApproval:
         result = process_nongyne_report_approval(db, report.id, path1, _req("APPROVE"))
 
         assert result.status == NongyneReportStatus.PUBLISHED
+
+
+class TestOnlyPendingReportsAreDecided:
+    """Surgical and non-gyne had no check on the report's status: an approval
+    published a cancelled report or one sent back for changes, and sending
+    back a published one took it out of view. Gyne checked only approvals."""
+
+    KINDS = {
+        "surgical": (_pending_surgical_report, process_report_approval, ReportStatus),
+        "gyne": (_pending_outside_qc, process_gyne_report_approval, GyneReportStatus),
+        "nongyne": (make_pending_nongyne_report, process_nongyne_report_approval, NongyneReportStatus),
+    }
+
+    @pytest.mark.parametrize("action", ["APPROVED", "REJECTED", "REQUEST_CHANGES"])
+    @pytest.mark.parametrize("state", ["DRAFT", "PUBLISHED", "CANCELLED"])
+    @pytest.mark.parametrize("kind", KINDS)
+    def test_other_states_are_refused(self, db, admin_user, pathologist_user, kind, state, action):
+        make_pending, decide, statuses = self.KINDS[kind]
+        path1, _ = pathologist_user
+        case, report = make_pending(db, admin_user[0].id, path1.id)
+        report.status = getattr(statuses, state)
+        db.commit()
+        before = (report.status, case.status)
+
+        with pytest.raises(HTTPException) as exc:
+            decide(db, report.id, path1, _req(action))
+
+        assert exc.value.status_code == 409
+        db.rollback()
+        db.refresh(case)
+        db.refresh(report)
+        assert (report.status, case.status) == before
+
+    @pytest.mark.parametrize("kind", KINDS)
+    def test_the_reject_button_works(self, db, admin_user, pathologist_user, kind):
+        """The approval pages send REJECTED, which answered 400."""
+        make_pending, decide, statuses = self.KINDS[kind]
+        path1, _ = pathologist_user
+        _, report = make_pending(db, admin_user[0].id, path1.id)
+
+        assert decide(db, report.id, path1, _req("REJECTED")).status == statuses.DRAFT

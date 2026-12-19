@@ -19,6 +19,7 @@ from app.schemas.gyne_cyto_case import (
 )
 from app.crud import gyne_cyto_case as crud
 from app.crud.consult_pdf import save_consult_pdf, clear_consult_pdf
+from app.dependencies.step_up import require_step_up
 from app.dependencies.auth import (
     CLINICIAN_FACING_ROLES,
     InternalStaffOnly,
@@ -481,7 +482,12 @@ async def upload_outlab_test_result(
     return updated
 
 
-@router.post("/{case_id}/outlab-test-result/approve", dependencies=[Depends(CAN_APPROVE_OUTLAB_RESULT)])
+@router.post(
+    "/{case_id}/outlab-test-result/approve",
+    # Releases the out-lab PDF to the clinician: same second-factor check as a
+    # sign-out.
+    dependencies=[Depends(CAN_APPROVE_OUTLAB_RESULT), Depends(require_step_up)],
+)
 def approve_outlab_test_result_endpoint(
     case_id: int,
     db: Session = Depends(get_db),

@@ -161,6 +161,29 @@ describe("SurgicalCaseFormModal", () => {
       expect(payload.clinical_diagnosis).toBe(html);
     });
 
+    it("leaves the case's place in the workflow alone", async () => {
+      // It used to send is_reported etc. as false, un-reporting a signed case.
+      (SurgicalCaseService.getCaseById as ReturnType<typeof vi.fn>).mockResolvedValue({
+        id: 7, patient: mockPatient, patient_id: 1, hospital_id: 1, hn: "HN001",
+        clinical_diagnosis: html, status: "signed out", registrar_id: 3,
+        is_grossed: true, is_processed: true, is_slide_prepped: true, is_reported: true,
+      });
+      renderModal({ editingId: 7 });
+      await waitFor(() => expect(clinicalField().value).toBe("Breast mass\nR/O CA"));
+
+      await clickSaveChanges();
+
+      await waitFor(() => expect(SurgicalCaseService.updateCase).toHaveBeenCalled());
+      const [, payload] = (SurgicalCaseService.updateCase as ReturnType<typeof vi.fn>).mock.calls[0];
+      const sent = JSON.parse(JSON.stringify(payload));
+      for (const key of [
+        "status", "registrar_id", "is_grossed", "is_processed", "is_slide_prepped", "is_reported",
+      ]) {
+        expect(sent).not.toHaveProperty(key);
+      }
+      expect(sent.hn).toBe("HN001");
+    });
+
     it("saves edited text as paragraphs", async () => {
       renderModal({ editingId: 7 });
       await waitFor(() => expect(clinicalField().value).toBe("Breast mass\nR/O CA"));

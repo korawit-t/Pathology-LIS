@@ -111,9 +111,9 @@ class NongyneCytologyCaseUpdate(BaseModel):
     is_rose: Optional[bool] = None
     has_malignancy: Optional[bool] = None
     has_critical: Optional[bool] = None
-    is_satisfied_specimen: Optional[bool] = None
-    is_screened: Optional[bool] = None
-    is_reported: Optional[bool] = None
+    # is_screened, is_reported, is_satisfied_specimen, pending_reason and
+    # consult_report_out_at are deliberately not here: the hand-off to the
+    # pathologist and the publish write them.
     is_out_lab_consult: Optional[bool] = None
     is_out_lab: Optional[bool] = None
     # out_lab_result_pdf_path / consult_pdf_path are deliberately not here:
@@ -121,9 +121,7 @@ class NongyneCytologyCaseUpdate(BaseModel):
     # clear endpoints open or delete whatever file they name.
     consult_status: Optional[str] = None
     consult_reason: Optional[str] = None
-    consult_report_out_at: Optional[datetime] = None
     consult_pdf_received_at: Optional[datetime] = None
-    pending_reason: Optional[str] = None
 
     # Cell Block
     is_cell_block: Optional[bool] = None

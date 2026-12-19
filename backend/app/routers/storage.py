@@ -22,7 +22,7 @@ symlinks out), and then check the folder it actually landed in.
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 
-from app.dependencies.auth import get_current_user, EXTERNAL_ROLES
+from app.dependencies.auth import get_current_user, EXTERNAL_ROLES, sees_only_released_results
 from app.models.user import User
 from app.utils import storage_paths
 
@@ -35,6 +35,10 @@ _PHI_IMAGE_DIRS = {
     "gross_images", "microscopic_images", "gyne_images", "nongyne_images",
     "consults", "molecular", "outlab", "requests",
 }
+# The results among them. The front desk files these PDFs but, like the
+# referring side, reads one only once it is released, through the endpoint that
+# checks that. No screen loads these folders from here.
+_RESULT_DIRS = {"consults", "molecular", "outlab"}
 _EXTERNAL_ROLES = EXTERNAL_ROLES  # see app/dependencies/auth.py — shared across all hospital-scoping checks
 
 router = APIRouter(prefix="/storage", tags=["Storage"])
@@ -54,10 +58,15 @@ def serve_file(file_path: str, current_user: User = Depends(get_current_user)):
     # The folder is read off the resolved path, not the URL: a URL's first
     # segment can be a decoy ("system/%2e%2e/gross_images/…" is gross_images).
     user_roles = set(current_user.roles or [])
+    closed_dirs: set[str] = set()
     if user_roles & _EXTERNAL_ROLES:
+        closed_dirs |= _PHI_IMAGE_DIRS
+    if sees_only_released_results(current_user):
+        closed_dirs |= _RESULT_DIRS
+    if closed_dirs:
         parts = requested.relative_to(storage_paths.get_upload_root()).parts
         top_subdir = parts[0].lower() if parts else ""
-        if top_subdir in _PHI_IMAGE_DIRS:
+        if top_subdir in closed_dirs:
             raise HTTPException(status_code=403, detail="Access denied.")
 
     if not requested.is_file():

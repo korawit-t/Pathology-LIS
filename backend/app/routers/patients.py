@@ -11,8 +11,9 @@ from app.schemas.patient import (
 )
 from app.crud import patient as crud
 from app.models.surgical_case import SurgicalCase
+from app.models.user import User
 from app.schemas.surgical_case import SurgicalCaseResponse
-from app.dependencies.auth import RoleChecker
+from app.dependencies.auth import RoleChecker, get_current_user, sees_only_released_results
 from app.core.roles import CAN_ACCESS_PATIENT
 
 router = APIRouter(
@@ -109,9 +110,16 @@ def read_patient_case_history(patient_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/{patient_id}/gyne-cyto-history")
-def read_patient_gyne_cyto_history(patient_id: int, db: Session = Depends(get_db)):
+def read_patient_gyne_cyto_history(
+    patient_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The lab sees each case's working diagnosis. The front desk sees the
+    categories on the latest published report, the same rule as everywhere
+    else (sees_only_released_results)."""
     from app.models.gyne_cyto_case import GyneCytologyCase
-    from app.models.gyne_diagnosis import GyneDiagnosis
+    from app.models.gyne_diagnosis import GyneDiagnosis, GyneDiagnosisCategory
     from app.models.gyne_cyto_report import GyneCytoReport
     from sqlalchemy import func, and_
 
@@ -141,7 +149,6 @@ def read_patient_gyne_cyto_history(patient_id: int, db: Session = Depends(get_db
         .filter(GyneDiagnosis.case_id.in_(case_ids), GyneDiagnosis.is_current.is_(True))
         .all()
     )
-    diag_map = {d.case_id: d for d in diagnoses}
 
     # Get latest published report per case
     subq = (
@@ -151,11 +158,40 @@ def read_patient_gyne_cyto_history(patient_id: int, db: Session = Depends(get_db
         .subquery()
     )
     reports = (
-        db.query(GyneCytoReport.case_id, GyneCytoReport.id)
+        db.query(
+            GyneCytoReport.case_id,
+            GyneCytoReport.id,
+            GyneCytoReport.category_1_text,
+            GyneCytoReport.category_2_text,
+        )
         .join(subq, and_(GyneCytoReport.case_id == subq.c.case_id, GyneCytoReport.id == subq.c.max_id))
         .all()
     )
     report_map = {r.case_id: r.id for r in reports}
+
+    def as_category(obj):
+        return {"code": obj.code, "text": obj.text} if obj else None
+
+    if sees_only_released_results(current_user):
+        # The report keeps the wording it was issued with, not the code.
+        texts = {t for r in reports for t in (r.category_1_text, r.category_2_text) if t}
+        codes = dict(
+            db.query(GyneDiagnosisCategory.text, GyneDiagnosisCategory.code)
+            .filter(GyneDiagnosisCategory.text.in_(texts))
+            .all()
+        )
+
+        def released(text):
+            return {"code": codes.get(text, ""), "text": text} if text else None
+
+        categories = {
+            r.case_id: (released(r.category_1_text), released(r.category_2_text)) for r in reports
+        }
+    else:
+        categories = {
+            d.case_id: (as_category(d.category_1_obj), as_category(d.category_2_obj))
+            for d in diagnoses
+        }
 
     from app.models.nongyne_cyto_histo_correlation import NongyneCytoHistoCorrelation
     corr_rows = (
@@ -167,17 +203,15 @@ def read_patient_gyne_cyto_history(patient_id: int, db: Session = Depends(get_db
 
     result = []
     for c in cases:
-        diag = diag_map.get(c.id)
-        cat1 = diag.category_1_obj if diag else None
-        cat2 = diag.category_2_obj if diag else None
+        category_1, category_2 = categories.get(c.id, (None, None))
         result.append({
             "id": c.id,
             "accession_no": c.accession_no,
             "registered_at": c.registered_at.isoformat() if c.registered_at else None,
             "status": c.status,
             "specimen_type": c.specimen_type,
-            "category_1": {"code": cat1.code, "text": cat1.text} if cat1 else None,
-            "category_2": {"code": cat2.code, "text": cat2.text} if cat2 else None,
+            "category_1": category_1,
+            "category_2": category_2,
             "latest_report_id": report_map.get(c.id),
             "has_correlation": c.id in corr_map,
             "correlation_id": corr_map.get(c.id),

@@ -49,6 +49,7 @@ from app.core.roles import (
     CAN_APPROVE_OUTLAB_RESULT,
     CAN_CANCEL_CASE,
     CAN_DELETE_CASE,
+    CAN_GROSS,
     CAN_MANAGE_SPECIMEN_STORAGE,
     CAN_REQUEST_CONSULT,
 )
@@ -576,7 +577,13 @@ def update_case(
         assert_hospital_scoped_access(current_user, case_in.hospital_id)
 
     # 2. เรียกใช้ฟังก์ชัน Update ที่เราเขียนไว้ใน CRUD
-    return crud_case.update_case(db, db_obj=db_case, obj_in=case_in, user_id=current_user.id)
+    return crud_case.update_case(
+        db,
+        db_obj=db_case,
+        obj_in=case_in,
+        user_id=current_user.id,
+        can_gross=CAN_GROSS.allows(current_user),
+    )
 
 
 # --- 📂 Specimen Storage Endpoints ---

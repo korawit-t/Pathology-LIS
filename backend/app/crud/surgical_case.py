@@ -20,7 +20,9 @@ from app.enums.case_states import (
     SURGICAL_PIPELINE,
     SURGICAL_SIGNED,
     SURGICAL_TERMINAL,
+    surgical_at_or_past,
 )
+from app.utils.case_patch_guard import GROSSING_STATUSES, take_status
 
 
 def _get_next_accession_no(db: Session) -> str:
@@ -381,9 +383,32 @@ def cancel_out_lab_consult(db: Session, *, db_obj: SurgicalCase, user_id: int | 
         db.rollback()
         raise
 
-def update_case(db: Session, *, db_obj: SurgicalCase, obj_in: SurgicalCaseUpdate, user_id: int | None = None):
+def update_case(
+    db: Session,
+    *,
+    db_obj: SurgicalCase,
+    obj_in: SurgicalCaseUpdate,
+    user_id: int | None = None,
+    can_gross: bool = False,
+):
+    """``can_gross``: the caller holds CAN_GROSS, so this may be the grossing
+    screen saving. It alone may move the status, and only between the stages
+    up to "grossed"."""
     # ดึงเฉพาะฟิลด์ที่หน้าบ้านส่งมาจริงๆ
     update_data = obj_in.model_dump(exclude_unset=True)
+
+    take_status(
+        db_obj,
+        update_data,
+        may_move_within=GROSSING_STATUSES if can_gross else frozenset(),
+    )
+    # Never cleared here (the registration form sends false for every case);
+    # surgical_specimen.update_specimen_gross does that when a description is
+    # emptied.
+    is_grossed = update_data.pop("is_grossed", None)
+    if is_grossed and can_gross:
+        if surgical_at_or_past(update_data.get("status", db_obj.status), "grossed"):
+            update_data["is_grossed"] = True
 
     from app.crud import outlab_consult_request as consult_crud
     consult_crud.apply_case_patch(db, "surgical", db_obj, update_data, user_id)
