@@ -1,5 +1,6 @@
 import re
 import uuid
+from pathlib import Path
 
 from tests.conftest import _login, _make_user
 from tests.factories import (
@@ -861,6 +862,75 @@ class TestMolecularResultReleaseGate:
         self._clinician(db, client)
 
         assert client.get("/molecular-cases/999999999/result-pdf").status_code == 404
+
+    # The list is what the results portal calls. It carried the draft
+    # result_text and the out-lab PDF's stored path (which /storage served),
+    # so the gate on the two PDF endpoints could be walked around.
+
+    def _draft_outlab_case(self, db, pathologist_client, admin_user):
+        mcase = _outlab_case(db, pathologist_client, admin_user)
+        assert _upload(pathologist_client, mcase["id"]).status_code == 200
+        assert pathologist_client.patch(
+            f"/molecular-cases/{mcase['id']}", json={"result_text": "<p>Draft: KRAS G12D</p>"}
+        ).status_code == 200
+        return mcase
+
+    @staticmethod
+    def _listed(client, mcase):
+        rows = client.get(
+            "/molecular-cases", params={"parent_case_id": mcase["parent_case_id"]}
+        ).json()
+        [row] = [r for r in rows if r["id"] == mcase["id"]]
+        return row
+
+    def test_the_list_hides_an_unsigned_result_from_the_referring_side(
+        self, db, client, pathologist_client, admin_user
+    ):
+        mcase = self._draft_outlab_case(db, pathologist_client, admin_user)
+        self._clinician(db, client, mcase)
+
+        row = self._listed(client, mcase)
+
+        assert row["result_text"] is None
+        assert row["outlab_pdf_path"] is None
+        assert row["display_status"] == "pdf_received"  # the case itself still shows
+
+    def test_the_list_shows_the_result_once_the_case_is_reported(
+        self, db, client, pathologist_client, admin_user
+    ):
+        mcase = self._draft_outlab_case(db, pathologist_client, admin_user)
+        assert pathologist_client.post(
+            f"/molecular-cases/{mcase['id']}/finalize", json={}
+        ).status_code == 200
+        self._clinician(db, client, mcase)
+
+        row = self._listed(client, mcase)
+
+        assert "KRAS G12D" in row["result_text"]
+        assert row["outlab_pdf_path"]
+
+    def test_lab_staff_still_see_the_draft_in_the_list(
+        self, db, pathologist_client, admin_user
+    ):
+        mcase = self._draft_outlab_case(db, pathologist_client, admin_user)
+
+        row = self._listed(pathologist_client, mcase)
+
+        assert "KRAS G12D" in row["result_text"]
+        assert row["outlab_pdf_path"]
+
+    def test_the_referring_side_cannot_fetch_the_pdf_through_storage(
+        self, db, client, pathologist_client, admin_user
+    ):
+        mcase = self._draft_outlab_case(db, pathologist_client, admin_user)
+        path = self._listed(pathologist_client, mcase)["outlab_pdf_path"]
+        key = f"molecular/{Path(path).name}"
+        assert pathologist_client.get(f"/storage/{key}").status_code == 200
+        self._clinician(db, client, mcase)  # same TestClient: from here on, the clinician
+
+        # By the absolute path the list used to hand out, and by its key.
+        assert client.get(f"/storage/{path}").status_code == 403
+        assert client.get(f"/storage/{key}").status_code == 403
 
 
 
