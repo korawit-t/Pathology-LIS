@@ -101,6 +101,12 @@ def test_registration_cannot_pull_a_server_file_through_clinical_history(client,
     r = client.patch(f"/nongyne-cytology/{case.id}", json={"clinical_history": payload, "clinical_diagnosis": payload})
     assert r.status_code == 200, r.text
 
+    # The front desk may not render the draft preview itself; the
+    # pathologist who opens the case is the one whose render must not leak.
+    pathologist, ppwd = _make_user(db, f"path_{uuid.uuid4().hex[:8]}", "PathPass1!", ["pathologist"])
+    r = client.post("/auth/login", data={"username": pathologist.username, "password": ppwd})
+    assert r.status_code == 200, r.text
+
     for url in (f"/nongyne-diagnosis/case/{case.id}/preview-pdf", f"/nongyne-cyto-reports/cases/{case.id}/preview-pdf"):
         r = client.get(url)
         assert r.status_code == 200, r.text

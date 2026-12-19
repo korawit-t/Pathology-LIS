@@ -31,11 +31,18 @@ from app.schemas.surgical_report import (
     SurgicalStatResponse,
     LabTechStatResponse,
 )
-from app.dependencies.auth import InternalStaffOnly, get_current_user, get_scoped_hospital_ids, assert_hospital_scoped_access
+from app.dependencies.auth import (
+    InternalStaffOnly,
+    assert_hospital_scoped_access,
+    assert_report_released,
+    get_current_user,
+    get_scoped_hospital_ids,
+    sees_only_released_results,
+)
 from app.models.user import User
 from app.crud.system_setting import get_settings as get_system_settings
 from app.models.surgical_report import SurgicalReport, ReportStatus
-from app.core.roles import CAN_WRITE_REPORT, CAN_READ_REPORT, CAN_READ_IHC_TAT
+from app.core.roles import CAN_WRITE_REPORT, CAN_READ_REPORT, CAN_READ_IHC_TAT, CAN_READ_UNRELEASED_WORK
 from app.crud.report_archive import get_surgical_archive
 from app.schemas.archive import ArchivePage
 from app.dependencies.step_up import require_step_up
@@ -210,7 +217,7 @@ def read_lab_tech_statistics(
 @router.get(
     "/pending-cosign",
     response_model=SurgicalReportPagination,
-    dependencies=[Depends(CAN_READ_REPORT)],
+    dependencies=[Depends(CAN_READ_REPORT), Depends(CAN_READ_UNRELEASED_WORK)],
 )
 def read_pending_cosign_worklist(
     page: int = Query(1, ge=1),
@@ -279,10 +286,13 @@ def read_all_reports(
     is_print: Optional[bool] = Query(None),
     unprinted_first: bool = Query(False),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """
     ดึงรายงานทั้งหมดของทุกเคส (หน้า All List)
     """
+    if sees_only_released_results(current_user):
+        status = "published"  # the print queue's own filter; nothing else is theirs to see
     return get_all_reports_paginated(
         db,
         page=page,
@@ -315,7 +325,10 @@ def read_surgical_archive(
         hospital_ids = [hospital_id] if hospital_id is not None else list(allowed_hospital_ids)
     else:
         hospital_ids = [hospital_id] if hospital_id is not None else None
-    return get_surgical_archive(db, page=page, size=size, search=search, hospital_ids=hospital_ids, clinician=clinician)
+    return get_surgical_archive(
+        db, page=page, size=size, search=search, hospital_ids=hospital_ids, clinician=clinician,
+        published_only=sees_only_released_results(current_user),
+    )
 
 
 # 2. ดึงรายการรายงานทั้งหมดของ Case นั้นๆ (History)
@@ -338,11 +351,12 @@ def read_report_history(
     assert_hospital_scoped_access(current_user, case.hospital_id if case else None)
 
     return get_reports_paginated(
-        db, case_id=case_id, page=page, size=size, search=search
+        db, case_id=case_id, page=page, size=size, search=search,
+        published_only=sees_only_released_results(current_user),
     )
 
 
-@router.post("/cases/{case_id}/preview-pdf", dependencies=[Depends(CAN_READ_REPORT)])
+@router.post("/cases/{case_id}/preview-pdf", dependencies=[Depends(CAN_READ_REPORT), Depends(CAN_READ_UNRELEASED_WORK)])
 def preview_report_pdf(case_id: int, payload: dict, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """
     API สำหรับดึง PDF Preview (ยังไม่บันทึกลง DB)
@@ -392,7 +406,7 @@ def preview_report_pdf(case_id: int, payload: dict, db: Session = Depends(get_db
     )
 
 
-@router.post("/cases/{case_id}/preview-data", dependencies=[Depends(CAN_READ_REPORT)])
+@router.post("/cases/{case_id}/preview-data", dependencies=[Depends(CAN_READ_REPORT), Depends(CAN_READ_UNRELEASED_WORK)])
 def preview_report_data_api(case_id: int, payload: dict, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """
     ดึงข้อมูล JSON ที่รวมร่างแล้ว (Merge tags แล้ว) มาเช็คบน UI ก่อน Gen PDF
@@ -466,6 +480,7 @@ def get_historical_report_pdf(
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
     assert_hospital_scoped_access(current_user, report.hospital_id)
+    assert_report_released(current_user, report.status)
 
     # 2. แปลงเป็น Dictionary + รูปของฉบับนี้ (จาก images_snapshot ไม่ใช่รูปสดของเคส)
     report_data = {c.name: getattr(report, c.name) for c in report.__table__.columns}
@@ -538,6 +553,7 @@ def read_report_by_id(report_id: int, db: Session = Depends(get_db), current_use
             status_code=status.HTTP_404_NOT_FOUND, detail="Report not found"
         )
     assert_hospital_scoped_access(current_user, report.hospital_id)
+    assert_report_released(current_user, report.status)
     return report
 
 

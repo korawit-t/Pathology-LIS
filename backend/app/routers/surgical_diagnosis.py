@@ -18,7 +18,7 @@ from app.dependencies.auth import (
     assert_hospital_scoped_access,
     get_scoped_hospital_ids,
 )
-from app.core.roles import CAN_WRITE_REPORT, CAN_READ_REPORT
+from app.core.roles import CAN_WRITE_REPORT, CAN_READ_REPORT, CAN_READ_UNRELEASED_WORK
 from app.models.surgical_case import SurgicalCase
 from app.models.surgical_specimen import SurgicalSpecimen
 from app.core.roles import CAN_MANAGE_SETTINGS
@@ -43,7 +43,7 @@ def create_diagnosis_entry(
 @router.get(
     "/specimen/{specimen_id}",
     response_model=List[SurgicalDiagnosisResponse],
-    dependencies=[Depends(CAN_READ_REPORT)],
+    dependencies=[Depends(CAN_READ_REPORT), Depends(CAN_READ_UNRELEASED_WORK)],
 )
 def get_cumulative_diagnoses(
     specimen_id: int,
@@ -64,7 +64,7 @@ def get_cumulative_diagnoses(
 @router.get(
     "/case/{case_id}",
     response_model=List[SurgicalDiagnosisResponse],
-    dependencies=[Depends(CAN_READ_REPORT)],
+    dependencies=[Depends(CAN_READ_REPORT), Depends(CAN_READ_UNRELEASED_WORK)],
 )
 def get_case_diagnoses(
     case_id: int,
@@ -151,7 +151,7 @@ def delete_case_level_draft(case_id: int, db: Session = Depends(get_db)):
 @router.get(
     "/patient/{patient_id}",
     response_model=List[SurgicalDiagnosisResponse],
-    dependencies=[Depends(CAN_READ_REPORT)],
+    dependencies=[Depends(CAN_READ_REPORT), Depends(CAN_READ_UNRELEASED_WORK)],
 )
 def get_patient_historical_diagnoses(
     patient_id: int,

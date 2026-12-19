@@ -47,6 +47,19 @@ def _legacy_where(search, hospital_ids, clinician):
     return ("WHERE " + " AND ".join(conds)) if conds else ""
 
 
+def _report_filter(published_only: bool) -> str:
+    """Which report the archive shows for a case: the newest published one for
+    an account that only ever sees signed-out results (CLINICIAN_FACING_ROLES),
+    otherwise the newest one that isn't cancelled, whatever its status.
+
+    Picking the newest of any status for the referring side handed out an
+    unreviewed Pap call, a malignancy flag still awaiting approval and the id
+    of a draft its PDF route would then render, and hid a published v1 while
+    a revision was in progress. A constant fragment, not user input.
+    """
+    return "status = 'published'" if published_only else "status <> 'cancelled'"
+
+
 def get_surgical_archive(
     db: Session,
     page: int = 1,
@@ -54,6 +67,7 @@ def get_surgical_archive(
     search: Optional[str] = None,
     hospital_ids: Optional[List[int]] = None,
     clinician: Optional[str] = None,
+    published_only: bool = False,
 ):
     params = _params(search, hospital_ids, clinician)
     params["limit"] = size
@@ -117,7 +131,7 @@ def get_surgical_archive(
             LEFT JOIN LATERAL (
                 SELECT id, status, published_at, reported_at, pathologist_name, specimen_summary
                 FROM surgical_reports
-                WHERE case_id = c.id AND status <> 'cancelled'
+                WHERE case_id = c.id AND {_report_filter(published_only)}
                 ORDER BY version_no DESC
                 LIMIT 1
             ) sr ON true
@@ -149,6 +163,7 @@ def get_gyne_archive(
     search: Optional[str] = None,
     hospital_ids: Optional[List[int]] = None,
     clinician: Optional[str] = None,
+    published_only: bool = False,
 ):
     params = _params(search, hospital_ids, clinician)
     params["limit"] = size
@@ -211,7 +226,7 @@ def get_gyne_archive(
                 SELECT id, status, published_at, reported_at, pathologist_name,
                        adequacy_text, category_1_text, interpretation
                 FROM gyne_cyto_reports
-                WHERE case_id = c.id AND status <> 'cancelled'
+                WHERE case_id = c.id AND {_report_filter(published_only)}
                 ORDER BY id DESC
                 LIMIT 1
             ) sr ON true
@@ -246,6 +261,7 @@ def get_nongyne_archive(
     search: Optional[str] = None,
     hospital_ids: Optional[List[int]] = None,
     clinician: Optional[str] = None,
+    published_only: bool = False,
 ):
     params = _params(search, hospital_ids, clinician)
     params["limit"] = size
@@ -295,7 +311,7 @@ def get_nongyne_archive(
                 COALESCE(sr.status::text, 'in_progress') AS status,
                 COALESCE(sr.published_at, sr.reported_at, c.registered_at) AS date,
                 c.registered_at AS registered_date,
-                COALESCE(sr.has_malignancy, false) AS has_malignancy,
+                sr.has_malignancy,  -- NULL (shown as -) until a report exists, not Negative
                 c.specimen_type AS specimen,
                 c.collection_site
             FROM nongyne_cytology_cases c
@@ -306,7 +322,7 @@ def get_nongyne_archive(
             LEFT JOIN LATERAL (
                 SELECT id, status, published_at, reported_at, pathologist_name, has_malignancy
                 FROM nongyne_cyto_reports
-                WHERE case_id = c.id AND status <> 'cancelled'
+                WHERE case_id = c.id AND {_report_filter(published_only)}
                 ORDER BY id DESC
                 LIMIT 1
             ) sr ON true
