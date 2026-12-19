@@ -19,6 +19,63 @@ before the server starts.
 Entries below are the `feat:` and `fix:` commits of each release. Commits
 touching only tests or CI are left out.
 
+## [3.5.0] — 2026-12-19
+
+A security release as well as a feature one: **upgrade soon if clinicians or
+referring hospitals sign in to your LIS.** Their accounts could open reports
+nobody had signed out yet, for cases of their own hospitals. They, and the
+front desk, now see a result only once it is published.
+
+New: a non-gyne cell block can be released like a surgical block, a slide
+storage batch can be corrected after it is stored, and a hospital whose HIS
+can't be queried can send its orders as text files in a shared folder.
+
+### Upgrade notes
+
+Nothing to run by hand: `alembic upgrade head` applies the two new migrations
+(`236fbe286487`, the cell block release flag, and `d6efd91c4879`, the tables
+for HIS order files). Worth doing:
+
+- **Back up the database first.**
+- **Tell the front desk** (Registration Staff):
+  - They can open a report only after it is signed out. A case's detail page
+    and the report lists show its published reports only.
+  - The Cyto-Histo Correlation and Cyto-Path Concordance tabs are gone from
+    their Report Analytics page.
+- **Tell the hospitals and clinicians who use the results portal** that a
+  case shows as in progress until its report is signed out. While a report is
+  being revised, the version already published stays available.
+- **Tell whoever releases slides and blocks** that the ผู้ขอ signature box on
+  the release form now prints the requester, and the recipient has a line of
+  their own (ชื่อผู้รับ). If you keep a local copy of the release template, it
+  still works, but add that line to it yourself.
+- **On Windows**, open a report PDF, an uploaded image and a scanned slide
+  after upgrading. The checks on file paths changed, and they were tested on
+  macOS and Linux only.
+- **HIS order files are off** unless you set `HIS_TYPE=file`. Setting it up
+  takes a parser for your HIS's file format: see
+  `backend/app/his_adapters/README.md`.
+- **Without Docker:** Python and npm packages changed. Run
+  `pip install -r requirements.txt` in `backend/` and rebuild the frontend.
+  Docker's `up -d --build` does both.
+
+### Added
+
+- **slide-block-release** — a non-gyne case with a cell block can be released as Slide only, Block only or Slide + Block, like a surgical case; the form and PDF print the block as "N26-xxxxx (Cell block)"
+- **slide-storage** — edit a storage batch after it is stored: batch remark, each slide's location and remark, add slides from the pending queue, and take slides out (they go back to the queue). For admin, lab manager and histo; a disposed batch can't be edited
+- **his** — import orders from text files the HIS drops in a folder (`HIS_TYPE=file`), searched from the same HIS button on case registration; the search screen shows when the newest file arrived and warns when the folder can't be read
+
+### Fixed
+
+- **security** — clinician and hospital accounts could open reports that were not signed out (drafts, reports awaiting approval, cancelled ones) as PDFs, and the results portal listed an unreviewed gyne or non-gyne result; they now get published reports only
+- **security** — the same accounts got the draft result text and the out-lab PDF's location for molecular cases not yet signed out, and could download that PDF
+- **security** — the front desk could read drafts, diagnoses, previews, tumor registry coding and correlation records before sign-out; those are closed to it now, and its report lists hold published reports only
+- **security** — on Windows, a file path naming another machine made the server try to sign in to that machine; such paths are now refused before they are opened
+- **results-portal** — a non-gyne case with no report yet shows "-" instead of "Negative"
+- **nongyne** — Reason for Revision sits at the top of the form, and Save Draft says when it is missing instead of seeming to do nothing; a reason of only spaces is refused
+- **slide-block-release** — the requester (ผู้ขอ) is saved and printed in its own signature box, which used to print the recipient; the cytology slide line prints the case's real slide count instead of 1; a block release is refused for a case that has no block
+- **outlab-consult** — the External Consult tab shows "Awaiting review of external result" once the PDF is in
+
 ## [3.4.0] — 2026-12-08
 
 Non-gyne IHC that goes to an outside lab now travels through **Outlab** like
@@ -639,3 +696,4 @@ Initial public release.
 [3.2.0]: https://github.com/korawit-t/Pathology-LIS/releases/tag/v3.2.0
 [3.3.0]: https://github.com/korawit-t/Pathology-LIS/releases/tag/v3.3.0
 [3.4.0]: https://github.com/korawit-t/Pathology-LIS/releases/tag/v3.4.0
+[3.5.0]: https://github.com/korawit-t/Pathology-LIS/releases/tag/v3.5.0

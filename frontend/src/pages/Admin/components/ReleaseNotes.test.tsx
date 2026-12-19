@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import ReleaseNotes from "./ReleaseNotes";
 import { RELEASE_NOTES } from "../../../constants/releaseNotes";
@@ -42,10 +42,15 @@ describe("ReleaseNotes", () => {
     const note = RELEASE_NOTES[0];
     render(<ReleaseNotes currentVersion={note.version} />);
 
-    const text = header(note.version).textContent ?? "";
-    expect(text.indexOf("ก่อนอัปเดต")).toBeGreaterThan(-1);
-    expect(text.indexOf("ก่อนอัปเดต")).toBeLessThan(text.indexOf("แก้ไข"));
-    for (const item of note.upgrade ?? []) expect(text).toContain(item);
+    // The headings themselves, matched on their whole text: "แก้ไข" is also an
+    // ordinary word that a summary or an upgrade note can use.
+    const entry = header(note.version);
+    const upgrade = within(entry).getByText("ก่อนอัปเดต");
+    const fixed = within(entry).getByText("แก้ไข");
+    expect(
+      upgrade.compareDocumentPosition(fixed) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    for (const item of note.upgrade ?? []) expect(entry).toHaveTextContent(item);
   });
 
   it("opens the newest notes on a build with no version of its own", () => {
