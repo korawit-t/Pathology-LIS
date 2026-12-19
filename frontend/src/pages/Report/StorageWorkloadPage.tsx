@@ -6,6 +6,7 @@ import dayjs from "dayjs";
 import type { Dayjs } from "dayjs";
 import SurgicalReportService from "../../services/surgicalReportService";
 import type { BlockStorageWorkloadRow, SlideStorageWorkloadRow, StorageStats } from "../../types/surgicalReport";
+import { downloadCsv } from "../../utils/exportCsv";
 import logger from "../../utils/logger";
 
 const { RangePicker } = DatePicker;
@@ -14,19 +15,6 @@ const DEFAULT_RANGE: [Dayjs, Dayjs] = [dayjs().startOf("month"), dayjs()];
 const nameRender = (v: string) => (
   <span><UserOutlined style={{ marginRight: 6, color: "#595959" }} />{v}</span>
 );
-
-function downloadCsv(filename: string, header: string[], rows: (string | number)[][]) {
-  const csv = [header, ...rows]
-    .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))
-    .join("\n");
-  const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 // ─── Block Storage tab ────────────────────────────────────────────────────────
 const BlockStorageTable: React.FC<{
@@ -53,7 +41,8 @@ const BlockStorageTable: React.FC<{
   const exportCsv = () => {
     const s = dateRange[0]?.format("YYYY-MM-DD") ?? "";
     const e = dateRange[1]?.format("YYYY-MM-DD") ?? "";
-    downloadCsv(`block_storage_${s}_${e}.csv`, ["#", "Staff", "Blocks"], [
+    downloadCsv(`block_storage_${s}_${e}.csv`, [
+      ["#", "Staff", "Blocks"],
       ...rows.map((r, i) => [i + 1, r.full_name, r.block_count]),
       ["", "รวม", total],
     ]);
@@ -135,13 +124,11 @@ const SlideStorageTable: React.FC<{
   const exportCsv = () => {
     const s = dateRange[0]?.format("YYYY-MM-DD") ?? "";
     const e = dateRange[1]?.format("YYYY-MM-DD") ?? "";
-    downloadCsv(`slide_storage_${s}_${e}.csv`,
+    downloadCsv(`slide_storage_${s}_${e}.csv`, [
       ["#", "Staff", ...SLIDE_CATS.map((c) => c.label), "รวม"],
-      [
-        ...rows.map((r, i) => [i + 1, r.full_name, ...SLIDE_CATS.map((c) => r[c.key] ?? 0), r.total]),
-        ["", "รวม", ...SLIDE_CATS.map((c) => totals[c.key]), grandTotal],
-      ],
-    );
+      ...rows.map((r, i) => [i + 1, r.full_name, ...SLIDE_CATS.map((c) => r[c.key] ?? 0), r.total]),
+      ["", "รวม", ...SLIDE_CATS.map((c) => totals[c.key]), grandTotal],
+    ]);
   };
 
   return (

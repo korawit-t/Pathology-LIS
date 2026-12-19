@@ -7,6 +7,11 @@ parsed as numeric and the leading zeros are gone, silently turning a patient
 identifier into a different one. The fix has to be a format that states the
 type, so identifier columns here are written as text (`number_format = "@"`)
 and Excel leaves them alone.
+
+The same goes for text that only looks like a formula. openpyxl stores any
+string starting with "=" as one, so a diagnosis or a name typed that way would
+run in the reader's Excel. Every string goes through `_set_value`, which
+declares it text.
 """
 
 import io
@@ -29,6 +34,22 @@ _TITLE_FONT = Font(bold=True, size=14)
 _LABEL_FONT = Font(bold=True)
 _THIN = Side(style="thin", color="CCCCCC")
 _BORDER = Border(left=_THIN, right=_THIN, top=_THIN, bottom=_THIN)
+
+
+# What Excel takes as the start of a formula when someone types into a cell.
+_FORMULA_STARTS = ("=", "+", "-", "@")
+
+
+def _set_value(cell, value: Any) -> None:
+    """Write `value`, keeping a string a string whatever it starts with.
+    Numbers (negative ones included) keep their own type."""
+    cell.value = value
+    if isinstance(value, str) and value:
+        cell.data_type = "s"
+        # The cell is text already; this is the leading apostrophe Excel keeps
+        # out of sight, so that editing the cell does not turn it into a formula.
+        if value.lstrip().startswith(_FORMULA_STARTS):
+            cell.quotePrefix = True
 
 
 class Column:
@@ -78,15 +99,20 @@ def build_table_workbook(
     span = max(len(columns), 2)
     r = 1
 
-    ws.cell(row=r, column=1, value=title).font = _TITLE_FONT
+    cell = ws.cell(row=r, column=1)
+    _set_value(cell, title)
+    cell.font = _TITLE_FONT
     ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=span)
     r += 2
 
     for label, value in criteria:
-        ws.cell(row=r, column=1, value=label).font = _LABEL_FONT
+        cell = ws.cell(row=r, column=1)
+        _set_value(cell, label)
+        cell.font = _LABEL_FONT
         # Criteria values are free text (term lists, date ranges) and must not
         # be re-interpreted — "2026-01-01 ถึง 2026-03-31" is a label, not a date.
-        cell = ws.cell(row=r, column=2, value="" if value is None else str(value))
+        cell = ws.cell(row=r, column=2)
+        _set_value(cell, "" if value is None else str(value))
         cell.number_format = "@"
         cell.alignment = Alignment(vertical="top", wrap_text=True)
         ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=span)
@@ -95,7 +121,8 @@ def build_table_workbook(
     r += 1
     header_row = r
     for i, col in enumerate(columns, start=1):
-        cell = ws.cell(row=header_row, column=i, value=col.header)
+        cell = ws.cell(row=header_row, column=i)
+        _set_value(cell, col.header)
         cell.font = _HEADER_FONT
         cell.fill = _HEADER_FILL
         cell.border = _BORDER
@@ -110,10 +137,10 @@ def build_table_workbook(
             if col.as_text:
                 # The whole point of this module: write the string and say so,
                 # so Excel does not re-parse "0012345" as 12345.
-                cell.value = "" if raw is None else str(raw)
+                _set_value(cell, "" if raw is None else str(raw))
                 cell.number_format = "@"
             else:
-                cell.value = raw
+                _set_value(cell, raw)
             cell.border = _BORDER
             cell.alignment = Alignment(vertical="top", wrap_text=col.wrap)
         r += 1
@@ -129,7 +156,9 @@ def build_table_workbook(
     if footnotes:
         r += 1
         for note in footnotes:
-            ws.cell(row=r, column=1, value=note).alignment = Alignment(wrap_text=True)
+            cell = ws.cell(row=r, column=1)
+            _set_value(cell, note)
+            cell.alignment = Alignment(wrap_text=True)
             ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=span)
             r += 1
 

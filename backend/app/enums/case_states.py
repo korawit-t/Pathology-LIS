@@ -131,6 +131,10 @@ NONGYNE_TERMINAL: Final = frozenset(NONGYNE_CLOSED)
 # "เซ็นออกแล้ว" — แคบกว่า SURGICAL_TERMINAL ตรงที่ไม่นับเคสที่ยกเลิก
 # ใช้กับ worklist ที่ต้องการซ่อนเฉพาะเคสที่ออกผลแล้ว แต่ยังอยากเห็นเคสที่ถูกยกเลิก
 SURGICAL_SIGNED: Final = frozenset({"signed out"})
+# ฝั่ง cytology คำเดียวกันคือ "published" — "revised" นับด้วยเพราะหน้าบ้านให้
+# แก้ผลได้เฉพาะเคสที่ออกผลไปแล้ว (GYNE_TERMINAL ตัดออกเพราะเนื้อหายังแก้ต่อได้)
+GYNE_SIGNED: Final = frozenset({"published", "revised"})
+NONGYNE_SIGNED: Final = frozenset({"published"})
 
 SURGICAL_ACTIVE: Final = SURGICAL_ALL - SURGICAL_TERMINAL
 GYNE_ACTIVE: Final = GYNE_ALL - GYNE_TERMINAL

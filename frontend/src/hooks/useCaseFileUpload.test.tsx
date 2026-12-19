@@ -1,6 +1,6 @@
 import { renderHook } from "@testing-library/react";
 import { act } from "react";
-import { App as AntdApp, Upload } from "antd";
+import { App as AntdApp, message, Modal, Upload } from "antd";
 import type { ReactNode } from "react";
 import { useCaseFileUpload } from "./useCaseFileUpload";
 import type { CaseFileService } from "./useCaseFileUpload";
@@ -127,6 +127,32 @@ describe("useCaseFileUpload", () => {
 
       expect(result.current.fileList).toHaveLength(0);
       expect(fakeService.deleteRequestFile).not.toHaveBeenCalled();
+    });
+
+    it("keeps the file and shows the server's reason when the delete is refused", async () => {
+      const reason = "The report for this case has been issued. Its request form cannot be deleted.";
+      vi.mocked(fakeService.deleteRequestFile).mockRejectedValue({
+        response: { status: 423, data: { detail: reason } },
+      });
+      const confirm = vi.spyOn(Modal, "confirm").mockReturnValue({ destroy: vi.fn(), update: vi.fn() });
+      const error = vi.spyOn(message, "error").mockReturnValue(undefined as never);
+      const { result } = renderHook(() => useCaseFileUpload(fakeService, 7), { wrapper });
+      const file = { uid: "5", name: "f.pdf", status: "done" as const };
+      act(() => {
+        result.current.setFileList([file]);
+      });
+
+      act(() => {
+        result.current.handleConfirmDeleteFile(file);
+      });
+      await act(async () => {
+        await confirm.mock.calls[0][0].onOk?.();
+      });
+
+      expect(error).toHaveBeenCalledWith(reason);
+      expect(result.current.fileList).toEqual([file]);
+      confirm.mockRestore();
+      error.mockRestore();
     });
   });
 
