@@ -181,6 +181,8 @@ def save_bulk_draft(
         # เรียกใช้ Orchestrator ที่คุณเตรียมไว้
         result = crud.bulk_save_draft_orchestrator(db, data, current_user.id)
         return result
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=400, detail=f"Could not save bulk draft: {str(e)}"
@@ -215,5 +217,7 @@ def finalize_case_endpoint(
             "report_id": report_snapshot.id,
             "status": report_snapshot.status,
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))

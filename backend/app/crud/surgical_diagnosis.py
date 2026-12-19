@@ -236,6 +236,51 @@ def validate_sign_off(diagnosis: SurgicalDiagnosis, update_data: dict):
             )
 
 
+def _assert_specimens_of_case(db: Session, data: BulkSaveDraft) -> None:
+    """422 unless every specimen the payload writes to belongs to its case.
+
+    Gross text is updated by specimen id alone, so an id from another case
+    overwrote that case's gross description, signed out or not."""
+    sent = {int(i) for i in (data.gross_descriptions or {})} | {int(i) for i in (data.diagnoses or {})}
+    if not sent:
+        return
+    own = {
+        i for (i,) in db.query(SurgicalSpecimen.id).filter(SurgicalSpecimen.case_id == data.case_id)
+    }
+    foreign = sorted(sent - own)
+    if foreign:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Specimen {', '.join(map(str, foreign))} is not part of this case. "
+                "Reload the page and try again."
+            ),
+        )
+
+
+def _assert_no_report_awaiting_approval(db: Session, case_id: int) -> None:
+    """423 while a signed report of the case waits for its approver.
+
+    The form locks then (``isAwaitingApproval``). Saving anyway opened the next
+    round under the report being approved."""
+    awaiting = (
+        db.query(SurgicalReport.id)
+        .filter(
+            SurgicalReport.case_id == case_id,
+            SurgicalReport.status == ReportStatus.PENDING_APPROVAL,
+        )
+        .first()
+    )
+    if awaiting:
+        raise HTTPException(
+            status_code=423,
+            detail=(
+                "This case has a report awaiting approval. It has to be approved "
+                "or sent back before the diagnosis can be changed."
+            ),
+        )
+
+
 def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_id: int | None = None):
     try:
         # --- 1. Update Case Info & Specimen Gross ---
@@ -244,6 +289,7 @@ def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_
         )
         if not surgical_case:
             raise HTTPException(status_code=404, detail="Case not found")
+        _assert_specimens_of_case(db, data)
 
         # Out-lab consult guard: once slides are dispatched, block new diagnosis creation.
         # - No PDF yet → hard block (423), nothing saved.
@@ -265,6 +311,8 @@ def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_
             )
             db.commit()
             return {"order": max_order or 1}
+
+        _assert_no_report_awaiting_approval(db, data.case_id)
 
         surgical_case.diagnosis_mode = data.diagnosis_mode
         surgical_case.clinical_diagnosis = data.clinical_diagnosis
@@ -289,7 +337,8 @@ def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_
         if data.gross_descriptions:
             for spec_id, gross_text in data.gross_descriptions.items():
                 db.query(SurgicalSpecimen).filter(
-                    SurgicalSpecimen.id == int(spec_id)
+                    SurgicalSpecimen.id == int(spec_id),
+                    SurgicalSpecimen.case_id == data.case_id,
                 ).update({"gross_description": gross_text})
 
         db.flush()

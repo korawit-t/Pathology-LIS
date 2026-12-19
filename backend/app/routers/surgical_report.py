@@ -268,6 +268,11 @@ def finalize_and_snapshot_endpoint(
             "clinician": report.clinician_name or "-",
         })
         return report
+    except HTTPException:
+        # A refusal (case cancelled, a signature missing, a consult still out)
+        # says what to do about it. Wrapped in the 500 below it reached the
+        # pathologist as "an error occurred".
+        raise
     except Exception:
         logger.error("Finalize & Snapshot Error: %s", traceback.format_exc())
         raise HTTPException(status_code=500, detail="An error occurred while processing the report. Please try again or contact support.")

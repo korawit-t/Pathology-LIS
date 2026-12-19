@@ -315,20 +315,44 @@ class TestLoginBackoff:
         # Second rung of the ladder: double the base, not the base again.
         assert auth_router.LOGIN_BACKOFF_BASE_SECONDS < remaining <= auth_router.LOGIN_BACKOFF_BASE_SECONDS * 2
 
-    def test_correct_password_during_the_delay_is_refused_and_told_when_to_retry(
+    def test_correct_password_during_the_delay_is_answered_like_a_wrong_one(
         self, client, db, admin_user
     ):
-        """Only a caller who already proved they know the password learns that
-        a delay is in force, so this leaks nothing to someone guessing."""
+        """It used to get its own 429 with the seconds left. That answer told
+        someone guessing which guess was right, so they could go on guessing
+        through the delay and sign in once it lapsed."""
         user, pwd = admin_user
         _arm_backoff(db, user.id, failures=5, seconds_remaining=90)
 
-        r = client.post("/auth/login", data={"username": user.username, "password": pwd})
+        wrong = _fail_login(client, user.username)
+        right = client.post("/auth/login", data={"username": user.username, "password": pwd})
 
-        assert r.status_code == 429
-        assert "Retry-After" in r.headers
-        assert 0 < int(r.headers["Retry-After"]) <= 91
-        assert "2 minute(s)" in r.json()["detail"]
+        assert right.status_code == wrong.status_code == 401
+        assert right.json() == wrong.json()
+        assert "Retry-After" not in right.headers
+        assert not right.cookies
+
+    def test_the_refusal_mentions_the_delay(self, client, admin_user):
+        """Someone under a delay who now types the right password has no other
+        way to find out why it is not accepted."""
+        user, _ = admin_user
+        detail = _fail_login(client, user.username).json()["detail"]
+        assert f"{auth_router.LOGIN_BACKOFF_MAX_SECONDS // 60} minutes" in detail
+
+    def test_correct_password_during_the_delay_is_logged_and_leaves_the_counter(
+        self, client, db, admin_user
+    ):
+        from app.models.audit_log import AuditLog
+
+        user, pwd = admin_user
+        _arm_backoff(db, user.id, failures=5, seconds_remaining=90)
+
+        client.post("/auth/login", data={"username": user.username, "password": pwd})
+
+        assert _reload(db, user.id).failed_login_attempts == 5
+        rows = db.query(AuditLog).filter(AuditLog.action == "LOGIN_FAILED").all()
+        mine = [r.new_values for r in rows if (r.new_values or {}).get("username") == user.username]
+        assert mine == [{"username": user.username, "throttled": True}]
 
     def test_wrong_password_during_the_delay_does_not_extend_it(self, client, db, admin_user):
         """Otherwise an attacker could hold someone else's account at the
@@ -445,7 +469,7 @@ class TestLoginDoesNotRevealWhichUsernamesExist:
     answered 401 forever, so login could be used to confirm which usernames
     existed; the throttle also returned before reaching Argon2, leaking the
     same fact again through response timing. The throttle is now checked after
-    the password comparison, so everyone without valid credentials sees one
+    the password comparison, so everyone who does not get in sees one
     identical response.
     """
 

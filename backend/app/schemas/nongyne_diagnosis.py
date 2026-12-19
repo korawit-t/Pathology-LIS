@@ -14,6 +14,9 @@ class NongyneDiagnosisCreate(NongyneDiagnosisBase):
     case_id: int
     diagnosis_order: Optional[int] = None
     entry_type: str = "Original"
+    # The Signatories card, sent with the first save as with every later one.
+    # It was not a field here, so that first save dropped it.
+    signers: Optional[List[Any]] = None
 
 # Update existing diagnosis (Save draft / sign)
 class NongyneDiagnosisUpdate(BaseModel):

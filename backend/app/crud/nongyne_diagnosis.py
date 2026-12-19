@@ -37,7 +37,9 @@ def get_current_diagnosis(db: Session, case_id: int):
         .first()
     )
 
-def create_nongyne_diagnosis(db: Session, obj_in: NongyneDiagnosisCreate):
+def create_nongyne_diagnosis(
+    db: Session, obj_in: NongyneDiagnosisCreate, actor_id: int | None = None
+):
     case = db.query(NongyneCytologyCase).filter(NongyneCytologyCase.id == obj_in.case_id).first()
     assert_consult_not_locked(case)
 
@@ -61,6 +63,7 @@ def create_nongyne_diagnosis(db: Session, obj_in: NongyneDiagnosisCreate):
         status="draft",
         entry_type=obj_in.entry_type,
         diagnosis_order=diagnosis_order,
+        signers=verify_signers_on_save(db, obj_in.signers, None, actor_id),
     )
     db.add(db_obj)
     db.commit()
