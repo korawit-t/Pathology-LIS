@@ -140,6 +140,98 @@ class TestBulkDispatchLifecycle:
         assert delete_slide_dispatch(db, 999999) is False
 
 
+def _case_of(db, case_type, registrar_id):
+    """A case whose slides could go out, for either case type."""
+    if case_type == "SURGICAL":
+        case, _ = _surgical_case_with_stains(db, registrar_id, ("stained",))
+        return case
+    case = make_bare_nongyne_case(db, registrar_id=registrar_id)
+    ap_test = make_anatomical_pathology_test(db)
+    create_nongyne_stain(db, NongyneStainCreate(case_id=case.id, test_id=ap_test.id, status="stained"))
+    return case
+
+
+def _dispatch(db, case, case_type, pathologist_id, sender_id):
+    return create_bulk_slide_dispatch(
+        db,
+        SlideDispatchBulkCreate(
+            items=[DispatchItemCreate(case_id=case.id, case_type=case_type)],
+            pathologist_id=pathologist_id,
+        ),
+        sender_id=sender_id,
+    )
+
+
+CLOSED = [
+    ("SURGICAL", "signed out"),
+    ("SURGICAL", "pending peer review"),
+    ("NONGYNE_CYTO", "published"),
+    ("NONGYNE_CYTO", "pending_approval"),
+]
+
+
+class TestClosedCases:
+    """Recuts and IHC are sent to the pathologist after the sign-out too. That
+    used to set the case back to "slide sent" and hand it to whoever the slides
+    went to; deleting the dispatch note then set it to "stained"."""
+
+    @pytest.mark.parametrize("case_type,status", CLOSED)
+    def test_dispatch_is_recorded_and_the_case_stays_closed(self, db, admin_user, two_pathologists, case_type, status):
+        registrar, _ = admin_user
+        signer, other = two_pathologists
+        case = _case_of(db, case_type, registrar.id)
+        case.status, case.pathologist_id = status, signer.id
+        db.commit()
+
+        assert verify_accession_for_dispatch(db, case.accession_no)["keeps_status"] is True
+        run = _dispatch(db, case, case_type, other.id, registrar.id)
+
+        assert [(i.case_id, i.slide_count) for i in run.items] == [(case.id, 1)]
+        db.refresh(case)
+        assert (case.status, case.pathologist_id) == (status, signer.id)
+
+        delete_slide_dispatch(db, run.id)
+        db.refresh(case)
+        assert (case.status, case.pathologist_id) == (status, signer.id)
+
+    @pytest.mark.parametrize("case_type", ["SURGICAL", "NONGYNE_CYTO"])
+    def test_cancelled_case_is_refused(self, db, admin_user, two_pathologists, case_type):
+        registrar, _ = admin_user
+        path1, _ = two_pathologists
+        case = _case_of(db, case_type, registrar.id)
+        case.status, case.is_cancelled = "cancelled", True
+        db.commit()
+
+        with pytest.raises(HTTPException) as exc:
+            verify_accession_for_dispatch(db, case.accession_no)
+        assert exc.value.status_code == 400
+        with pytest.raises(HTTPException) as exc:
+            _dispatch(db, case, case_type, path1.id, registrar.id)
+        assert exc.value.status_code == 400
+
+        db.rollback()
+        db.refresh(case)
+        assert case.status == "cancelled"
+        assert db.query(SlideDispatchItem).filter_by(case_id=case.id, case_type=case_type).count() == 0
+
+    @pytest.mark.parametrize("moved_on", ["signed out", "pending diagnosis", "pending immuno"])
+    def test_deleting_the_note_leaves_a_case_that_moved_on(self, db, admin_user, two_pathologists, moved_on):
+        registrar, _ = admin_user
+        path1, _ = two_pathologists
+        case = _case_of(db, "SURGICAL", registrar.id)
+        assert verify_accession_for_dispatch(db, case.accession_no)["keeps_status"] is False
+        run = _dispatch(db, case, "SURGICAL", path1.id, registrar.id)
+        db.refresh(case)
+        assert case.status == "slide sent"
+        case.status = moved_on
+        db.commit()
+
+        delete_slide_dispatch(db, run.id)
+
+        db.refresh(case)
+        assert (case.status, case.pathologist_id) == (moved_on, path1.id)
+
+
 def _surgical_case_with_stains(db, registrar_id, *block_stain_statuses):
     """A slide-prepped surgical case with one block per tuple in
     block_stain_statuses, each block getting one stain per status listed."""

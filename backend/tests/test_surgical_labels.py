@@ -329,25 +329,18 @@ class TestNumberLetterAfterGrossRoom:
 
         assert ("1", "F") in _codes(db, case)
 
-    def test_delete_specimen_keep_gap_keeps_letters(self, db, admin_user, labels):
-        labels("number_letter", "keep_gap")
+    @pytest.mark.parametrize("how", LEAVE_WAYS)
+    @pytest.mark.parametrize("delete_mode", ["renumber", "keep_gap"])
+    def test_delete_specimen_renames_nothing(self, db, admin_user, labels, delete_mode, how):
+        """Unlike deleting one block, whatever the delete setting says."""
+        labels("number_letter", delete_mode)
         user, _ = admin_user
         case, (_s1, s2, _s3) = _number_letter_case(db, user.id)
-        _leave_gross_room(db, case, "case_status")
+        _leave_gross_room(db, case, how)
 
         delete_specimen(db, s2.id, user.id)
 
-        assert _codes(db, case) == [("1", "A"), ("1", "B"), ("2", "E"), ("2", "F")]
-
-    def test_delete_specimen_renumber_closes_letters_in_order(self, db, admin_user, labels):
-        labels("number_letter", "renumber")
-        user, _ = admin_user
-        case, (_s1, s2, _s3) = _number_letter_case(db, user.id)
-        _leave_gross_room(db, case, "case_status")
-
-        delete_specimen(db, s2.id, user.id)
-
-        assert _codes(db, case) == [("1", "A"), ("1", "B"), ("2", "C"), ("2", "D")]
+        assert _codes(db, case) == [("1", "A"), ("1", "B"), ("3", "E"), ("3", "F")]
 
 
 class TestSwitchingTheSettingLeavesCasesAlone:

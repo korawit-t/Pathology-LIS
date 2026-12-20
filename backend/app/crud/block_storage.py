@@ -1,3 +1,4 @@
+from fastapi import HTTPException
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import desc, not_, select
 from app.models.block_storage import BlockStorageRun, BlockStorageDetail
@@ -6,6 +7,7 @@ from app.schemas.block_storage import (
 )
 from app.models.surgical_block import SurgicalBlock
 from app.models.surgical_specimen import SurgicalSpecimen
+from app.utils.disposal_guard import assert_cases_done
 from app.utils.time import local_now
 
 def generate_block_storage_run_number(db: Session):
@@ -206,8 +208,29 @@ def get_disposed_block_details(db: Session, skip: int = 0, limit: int = 50, sear
     return items, total
 
 def dispose_block_details(db: Session, detail_ids: list, user_id: int):
+    details = (
+        db.query(BlockStorageDetail)
+        .options(
+            joinedload(BlockStorageDetail.block)
+            .joinedload(SurgicalBlock.specimen)
+            .joinedload(SurgicalSpecimen.case)
+        )
+        .filter(
+            BlockStorageDetail.id.in_(detail_ids),
+            # Already disposed: who did it and when stays as it was
+            BlockStorageDetail.discard_status.is_(False),
+        )
+        .all()
+    )
+    assert_cases_done(
+        db, [d.block.specimen.case for d in details if d.block and d.block.specimen]
+    )
+
     now = local_now()
-    db.query(BlockStorageDetail).filter(BlockStorageDetail.id.in_(detail_ids)).update(
+    db.query(BlockStorageDetail).filter(
+        BlockStorageDetail.id.in_([d.id for d in details]),
+        BlockStorageDetail.discard_status.is_(False),
+    ).update(
         {"discard_status": True, "discard_at": now, "discard_by_id": user_id},
         synchronize_session=False,
     )
@@ -223,6 +246,13 @@ def delete_block_storage_run(db: Session, run_id: int):
         # Before deleting, should we revert block status? 
         # For safety, let's just delete for now and keep it simple.
         details = db.query(BlockStorageDetail).filter(BlockStorageDetail.run_id == run_id).all()
+        if db_obj.discard_status or any(d.discard_status for d in details):
+            # The rows are the only record of who disposed of a block and when,
+            # and its block would come back as waiting for storage.
+            raise HTTPException(
+                status_code=409,
+                detail="รอบการจัดเก็บนี้มี block ที่ถูกทำลายแล้ว ลบไม่ได้",
+            )
         block_ids = [d.block_id for d in details]
         if block_ids:
             # Revert to 'stained' or 'sectioned' is tricky without history. 

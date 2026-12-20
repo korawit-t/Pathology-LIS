@@ -168,7 +168,14 @@ const CreateSlideDispatchRun: React.FC<CreateSlideDispatchRunProps> = ({
         specimens: res.specimens,
       };
       setScannedCases([newEntry, ...scannedCases]);
-      message.success(`Scanned case ${barcodeInput} successfully`);
+      if (res.keeps_status) {
+        message.info(
+          `Scanned case ${barcodeInput}. It is already signed out or waiting for approval, so only the hand-over is recorded: its status and pathologist stay the same.`,
+          6,
+        );
+      } else {
+        message.success(`Scanned case ${barcodeInput} successfully`);
+      }
     } catch (err: any) {
       message.error(err.response?.data?.detail || "No case ready for slide dispatch found");
     } finally {

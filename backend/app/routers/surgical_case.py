@@ -2,6 +2,7 @@ import logging
 import os
 import uuid
 from datetime import datetime, date, time
+from app.utils.report_hospital import report_in_hospitals
 from app.utils.time import local_now
 from app.utils import storage_paths
 from app.utils.file_handler import validate_and_sanitize
@@ -314,7 +315,7 @@ def get_hospital_unread_count(
         .filter(
             SurgicalReport.status == "published",
             SurgicalReport.is_read.is_(False),
-            *([SurgicalReport.hospital_id.in_(allowed_hospital_ids)] if allowed_hospital_ids is not None else []),
+            *([report_in_hospitals(SurgicalReport, allowed_hospital_ids)] if allowed_hospital_ids is not None else []),
         )
         .scalar()
     ) or 0

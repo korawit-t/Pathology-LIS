@@ -472,6 +472,30 @@ class TestConfirm:
             # คนที่ลงมือทิ้งและเซ็นบนกระดาษ ไม่ใช่คนที่กดยืนยันในระบบ (admin)
             assert case.discard_by_id == disposer.id
 
+    def test_a_case_marked_pending_after_printing_stops_the_confirm(
+        self, db, admin_client, admin_user, signers
+    ):
+        kept, other = (_stored_case(db, admin_user[0].id) for _ in range(2))
+        batch_id = admin_client.post(
+            "/specimen-disposal-batches", json=_payload([kept, other], signers)
+        ).json()["id"]
+        kept.is_pending = True
+        db.commit()
+
+        r = admin_client.post(f"/specimen-disposal-batches/{batch_id}/confirm", json={})
+
+        assert r.status_code == 400
+        assert kept.accession_no in r.json()["detail"]
+        for case in (kept, other):
+            db.refresh(case)
+            assert case.discard_status is not True
+
+        # The sheet stays open: it can be confirmed once the Pending is cleared
+        kept.is_pending = False
+        db.commit()
+        r = admin_client.post(f"/specimen-disposal-batches/{batch_id}/confirm", json={})
+        assert r.status_code == 200, r.text
+
     def test_confirmed_cases_show_up_in_the_disposed_tab(
         self, db, admin_client, admin_user, signers
     ):

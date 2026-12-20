@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
-  Modal, Form, Select, DatePicker, Input, message,
+  Alert, Modal, Form, Select, DatePicker, Input, message,
   Table, Button, Space, Tag,
 } from "antd";
 import { DeleteOutlined, UnorderedListOutlined, BarcodeOutlined } from "@ant-design/icons";
@@ -26,6 +26,10 @@ const EditProcessingRunModal: React.FC<Props> = ({ open, run, onClose, onSuccess
   const [barcodeInput, setBarcodeInput] = useState("");
   const [pendingData, setPendingData] = useState<PendingDataNode[]>([]);
   const [isPendingModalOpen, setIsPendingModalOpen] = useState(false);
+
+  // Blocks of a completed run are already embedded, cut or stored; the backend
+  // refuses to change the list (crud/tissue_processing.update_run).
+  const blocksLocked = run?.status === "completed";
 
   useEffect(() => {
     TissueProcessingService.getMachines()
@@ -111,14 +115,14 @@ const EditProcessingRunModal: React.FC<Props> = ({ open, run, onClose, onSuccess
         program_name: values.program_name,
         start_at: values.start_at.toISOString(),
         remark: values.remark || null,
-        block_ids: blocks.map((b) => b.id),
+        ...(blocksLocked ? {} : { block_ids: blocks.map((b) => b.id) }),
       });
       message.success("Run updated successfully.");
       onSuccess();
       onClose();
-    } catch (err) {
+    } catch (err: any) {
       logger.error(err);
-      message.error("Failed to update run.");
+      message.error(err.response?.data?.detail || "Failed to update run.");
     } finally {
       setLoading(false);
     }
@@ -155,21 +159,30 @@ const EditProcessingRunModal: React.FC<Props> = ({ open, run, onClose, onSuccess
           <div style={{ fontWeight: 600, marginBottom: 8 }}>
             Blocks ({blocks.length})
           </div>
-          <Space style={{ marginBottom: 8 }}>
-            <form onSubmit={handleScan} style={{ display: "flex", gap: 8 }}>
-              <Input
-                prefix={<BarcodeOutlined />}
-                value={barcodeInput}
-                onChange={(e) => setBarcodeInput(e.target.value)}
-                placeholder="Scan barcode"
-                style={{ width: 200 }}
-              />
-              <Button htmlType="submit">Add</Button>
-            </form>
-            <Button icon={<UnorderedListOutlined />} onClick={fetchPending}>
-              Browse
-            </Button>
-          </Space>
+          {blocksLocked ? (
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 8 }}
+              message="This run is completed, so its blocks can't be added or removed."
+            />
+          ) : (
+            <Space style={{ marginBottom: 8 }}>
+              <form onSubmit={handleScan} style={{ display: "flex", gap: 8 }}>
+                <Input
+                  prefix={<BarcodeOutlined />}
+                  value={barcodeInput}
+                  onChange={(e) => setBarcodeInput(e.target.value)}
+                  placeholder="Scan barcode"
+                  style={{ width: 200 }}
+                />
+                <Button htmlType="submit">Add</Button>
+              </form>
+              <Button icon={<UnorderedListOutlined />} onClick={fetchPending}>
+                Browse
+              </Button>
+            </Space>
+          )}
 
           <Table
             dataSource={blocks}
@@ -187,7 +200,7 @@ const EditProcessingRunModal: React.FC<Props> = ({ open, run, onClose, onSuccess
                 title: "Added At",
                 dataIndex: "scannedAt",
               },
-              {
+              ...(blocksLocked ? [] : [{
                 title: "",
                 width: 40,
                 render: (_, record: ScannedBlock) => (
@@ -199,7 +212,7 @@ const EditProcessingRunModal: React.FC<Props> = ({ open, run, onClose, onSuccess
                     onClick={() => removeBlock(record.id)}
                   />
                 ),
-              },
+              }]),
             ]}
           />
         </div>

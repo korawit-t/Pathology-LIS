@@ -8,6 +8,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 from datetime import date
+from app.utils.report_hospital import report_hospital_id
 from app.utils.time import local_now
 import io
 
@@ -441,7 +442,7 @@ def get_latest_finalized_report_pdf(
     )
     if not report:
         raise HTTPException(status_code=404, detail="No published report found for this case")
-    assert_hospital_scoped_access(current_user, report.hospital_id)
+    assert_hospital_scoped_access(current_user, report_hospital_id(report))
 
     report_data = {c.name: getattr(report, c.name) for c in report.__table__.columns}
     attach_report_images(db, report, report_data)
@@ -479,7 +480,7 @@ def get_historical_report_pdf(
     report = get_report(db, report_id=report_id)
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
-    assert_hospital_scoped_access(current_user, report.hospital_id)
+    assert_hospital_scoped_access(current_user, report_hospital_id(report))
     assert_report_released(current_user, report.status)
 
     # 2. แปลงเป็น Dictionary + รูปของฉบับนี้ (จาก images_snapshot ไม่ใช่รูปสดของเคส)
@@ -552,7 +553,7 @@ def read_report_by_id(report_id: int, db: Session = Depends(get_db), current_use
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Report not found"
         )
-    assert_hospital_scoped_access(current_user, report.hospital_id)
+    assert_hospital_scoped_access(current_user, report_hospital_id(report))
     assert_report_released(current_user, report.status)
     return report
 
@@ -658,7 +659,7 @@ def mark_surgical_report_read(report_id: int, db: Session = Depends(get_db), cur
     report = db.query(SurgicalReport).filter(SurgicalReport.id == report_id).first()
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
-    assert_hospital_scoped_access(current_user, report.hospital_id)
+    assert_hospital_scoped_access(current_user, report_hospital_id(report))
     if not report.is_read:
         report.is_read = True
         report.read_at = local_now()

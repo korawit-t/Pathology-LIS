@@ -4,13 +4,11 @@ from fastapi import HTTPException
 from app.models.surgical_specimen import SurgicalSpecimen
 from app.schemas.surgical_specimen import SurgicalSpecimenUpdate, SurgicalSpecimenCreate
 from app.enums.case_states import surgical_past
-from app.models.surgical_block import SurgicalBlock
+from app.crud.surgical_block import delete_block_refusal
 from app.utils.surgical_labels import (
-    DELETE_RENUMBER,
     SCHEME_NUMBER_LETTER,
     case_label_scheme,
     case_labels_fixed,
-    configured_delete_mode,
     configured_scheme,
     lock_case,
     next_specimen_label,
@@ -152,62 +150,53 @@ def create_specimen(db: Session, obj_in: SurgicalSpecimenCreate, current_user_id
 
 
 def delete_specimen(db: Session, specimen_id: int, current_user_id: int):
+    """Delete a specimen that never left the gross room.
+
+    While the whole case is still in the gross room the specimens after it are
+    re-labelled to close the gap. Once anything has left (``case_labels_fixed``)
+    nothing is renamed, whatever ``surgical_block_delete_mode`` says: cassettes
+    and slides of the other specimens already carry their labels, and a slide
+    marked B1 must not become another specimen's B1.
+    """
     db_obj = db.query(SurgicalSpecimen).get(specimen_id)
     if not db_obj:
         return None
 
     case_id = db_obj.case_id
+    lock_case(db, case_id)
     scheme = case_label_scheme(db, case_id)
-    # ตัวอักษร block รันทั้งเคส: ยังอยู่ในห้อง gross ไหม — ต้องเช็กก่อนลบ
-    # (block ของชิ้นนี้อาจเป็นตัวเดียวที่พิมพ์สติกเกอร์ไปแล้ว)
-    in_gross_room = False
-    if scheme == SCHEME_NUMBER_LETTER:
-        lock_case(db, case_id)
-        in_gross_room = not case_labels_fixed(db, case_id)
+    # Checked before deleting: this specimen's block may be the only one that
+    # has left the gross room.
+    labels_fixed = case_labels_fixed(db, case_id)
 
-    # 🛡️ บล็อกถ้าชิ้นเนื้อถูกส่งเข้า Lab แล้ว
+    # Deleting a specimen deletes its blocks, so each has to be deletable itself
     for block in db_obj.blocks:
-        if block.processing_record is not None:
+        refusal = delete_block_refusal(block)
+        if refusal:
             raise HTTPException(
                 status_code=400,
-                detail=f"ชิ้นเนื้อ {db_obj.specimen_label} ถูกส่งเข้าแล็บแล้ว ไม่สามารถลบได้",
+                detail=f"Specimen {db_obj.specimen_label} can't be deleted. {refusal}",
             )
 
     try:
         db.delete(db_obj)
         db.flush()
 
-        # 🚩 หลังลบ ต้อง Re-label และบันทึกว่าใครเป็นคน Re-label ล่าสุด
-        remaining_specs = (
-            db.query(SurgicalSpecimen)
-            .filter(SurgicalSpecimen.case_id == case_id)
-            .order_by(SurgicalSpecimen.id.asc())
-            .all()
-        )
-
-        for index, spec in enumerate(remaining_specs):
-            spec.specimen_label = specimen_label_at(index, scheme)
-            spec.updated_by_id = current_user_id  # บันทึกว่าใครเป็นคนรันเลขใหม่
-            db.add(spec)
-
-        # เคส block ตัวอักษรรันทั้งเคส: block ของชิ้นที่ลบหายไปด้วย
-        # ยังอยู่ในห้อง gross → เรียงตัวอักษรใหม่ทั้งเคสตามลำดับชิ้นเนื้อ
-        # ออกจากห้อง gross แล้ว → ตาม setting: เลื่อนปิดช่องตามลำดับเดิม หรือเว้นไว้
-        if in_gross_room:
-            resequence_case_blocks(db, case_id)
-        elif scheme == SCHEME_NUMBER_LETTER and configured_delete_mode(db) == DELETE_RENUMBER:
-            remaining_blocks = (
-                db.query(SurgicalBlock)
-                .join(SurgicalSpecimen, SurgicalBlock.specimen_id == SurgicalSpecimen.id)
-                .filter(
-                    SurgicalSpecimen.case_id == case_id,
-                    SurgicalBlock.case_block_seq.isnot(None),
-                )
-                .order_by(SurgicalBlock.case_block_seq.asc())
+        if not labels_fixed:
+            remaining_specs = (
+                db.query(SurgicalSpecimen)
+                .filter(SurgicalSpecimen.case_id == case_id)
+                .order_by(SurgicalSpecimen.id.asc())
                 .all()
             )
-            for seq, block in enumerate(remaining_blocks, start=1):
-                block.case_block_seq = seq
+            for index, spec in enumerate(remaining_specs):
+                spec.specimen_label = specimen_label_at(index, scheme)
+                spec.updated_by_id = current_user_id  # บันทึกว่าใครเป็นคนรันเลขใหม่
+                db.add(spec)
+
+            # Case-wide block letters follow specimen order in the gross room
+            if scheme == SCHEME_NUMBER_LETTER:
+                resequence_case_blocks(db, case_id)
 
         db.commit()
         return True

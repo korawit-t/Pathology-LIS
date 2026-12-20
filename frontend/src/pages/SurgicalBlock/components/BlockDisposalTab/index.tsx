@@ -110,8 +110,8 @@ const BlockDisposalTab: React.FC = () => {
           message.success(`${selected.length} block(s) disposed successfully`);
           setSelectedRowKeys([]);
           fetchStored(storedPage, storedSearch);
-        } catch {
-          message.error("Failed to dispose blocks");
+        } catch (err: any) {
+          message.error(err.response?.data?.detail || "Failed to dispose blocks");
         } finally {
           setIsDisposing(false);
         }

@@ -23,9 +23,13 @@ are re-sorted whenever a block or specimen is added or deleted: specimen 1 A B C
 specimen 2 D — add a block to specimen 1 and it becomes A B C D, specimen 2 E.
 Once anything has left the room (``case_labels_fixed``) the letters are fixed:
 a later block takes the letter after the last one in the case (specimen 1
-A B C E, specimen 2 still D) and a delete follows System Settings
+A B C E, specimen 2 still D) and deleting a block follows System Settings
 ``surgical_block_delete_mode``. Past that point the cassettes and slides carry
 the letters, and renaming a block under them would point at the wrong tissue.
+
+The same point ends the re-labelling of specimens, in both schemes: deleting a
+specimen closes the gap in the gross room and renames nothing afterwards,
+whatever the delete setting says (crud/surgical_specimen.delete_specimen).
 """
 
 from typing import Iterable, Optional

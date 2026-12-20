@@ -33,6 +33,7 @@ from app.dependencies.auth import (
     sees_only_released_results,
 )
 from pydantic import BaseModel
+from app.utils.report_hospital import report_hospital_id
 from app.utils.time import local_now
 from app.crud.report_archive import get_gyne_archive
 from app.schemas.archive import ArchivePage
@@ -252,7 +253,7 @@ def read_report(report_id: int, db: Session = Depends(get_db), current_user: Use
     report = get_report_by_id(db, report_id=report_id)
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
-    assert_hospital_scoped_access(current_user, report.hospital_id)
+    assert_hospital_scoped_access(current_user, report_hospital_id(report))
     assert_report_released(current_user, report.status)
     return report
 
@@ -316,7 +317,7 @@ def get_report_pdf(
     report = get_report_by_id(db, report_id=report_id)
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
-    assert_hospital_scoped_access(current_user, report.hospital_id)
+    assert_hospital_scoped_access(current_user, report_hospital_id(report))
     assert_report_released(current_user, report.status)
 
     barcode = _build_footer_barcode(db, report) if with_barcode else None
@@ -430,7 +431,7 @@ def mark_gyne_report_read(report_id: int, db: Session = Depends(get_db), current
     report = db.query(GyneCytoReport).filter(GyneCytoReport.id == report_id).first()
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
-    assert_hospital_scoped_access(current_user, report.hospital_id)
+    assert_hospital_scoped_access(current_user, report_hospital_id(report))
     if not report.is_read:
         report.is_read = True
         report.read_at = local_now()

@@ -92,21 +92,23 @@ def generate_run_number(db: Session):
         return f"{prefix}-01"
 
 
-def create_processing_run(db: Session, obj_in: TissueProcessingRunCreate):
-    # 1. ตรวจสอบสถานะ (เหมือนเดิม)
-    blocks_to_update = (
+def _assert_grossed(db: Session, block_ids) -> None:
+    """Only a block waiting at "grossed" may enter a run."""
+    not_grossed = (
         db.query(SurgicalBlock)
-        .filter(
-            SurgicalBlock.id.in_(obj_in.block_ids), SurgicalBlock.status != "grossed"
-        )
+        .filter(SurgicalBlock.id.in_(block_ids), SurgicalBlock.status != "grossed")
         .all()
     )
-
-    if blocks_to_update:
-        invalid_codes = [f"{b.specimen_label}{b.block_no}" for b in blocks_to_update]
+    if not_grossed:
         raise HTTPException(
-            status_code=400, detail=f"ตลับสถานะไม่ถูกต้อง: {', '.join(invalid_codes)}"
+            status_code=400,
+            detail=f"ตลับสถานะไม่ถูกต้อง: {', '.join(b.block_code for b in not_grossed)}",
         )
+
+
+def create_processing_run(db: Session, obj_in: TissueProcessingRunCreate):
+    # 1. ตรวจสอบสถานะ (เหมือนเดิม)
+    _assert_grossed(db, obj_in.block_ids)
 
     auto_run_no = generate_run_number(db)
 
@@ -186,8 +188,31 @@ def get_processing_run_by_id(db: Session, run_id: int):
     )
 
 
+def _lock_run(db: Session, run_id: int):
+    """Row-locked, so a run being closed and the same run being edited or
+    closed on another screen go one after the other."""
+    return (
+        db.query(TissueProcessingRun)
+        .filter(TissueProcessingRun.id == run_id)
+        .populate_existing()
+        .with_for_update()
+        .first()
+    )
+
+
+def _run_completed(db_run: TissueProcessingRun) -> HTTPException:
+    return HTTPException(
+        status_code=400,
+        detail=f"Run {db_run.run_number} is completed. Its blocks have moved on, so its block list and status can't be changed.",
+    )
+
+
 def update_run(db: Session, run_id: int, obj_in):
-    db_run = db.query(TissueProcessingRun).filter(TissueProcessingRun.id == run_id).first()
+    """Correct a run. Machine, program, start time and remark any time; the
+    block list only until the run is completed: after that its blocks are
+    embedded, cut, stained or stored, and taking one out set it back to
+    "grossed" (and so deletable), adding one set it to "processing"."""
+    db_run = _lock_run(db, run_id)
     if not db_run:
         return None
 
@@ -205,14 +230,19 @@ def update_run(db: Session, run_id: int, obj_in):
         removed_ids = existing_block_ids - new_block_ids
         added_ids = new_block_ids - existing_block_ids
 
+        if (removed_ids or added_ids) and db_run.status == "completed":
+            raise _run_completed(db_run)
+
+        _assert_grossed(db, added_ids)
+
         if removed_ids:
             db.query(TissueProcessingItem).filter(
                 TissueProcessingItem.run_id == run_id,
                 TissueProcessingItem.block_id.in_(removed_ids),
             ).delete(synchronize_session=False)
-            db.query(SurgicalBlock).filter(SurgicalBlock.id.in_(removed_ids)).update(
-                {"status": "grossed"}, synchronize_session=False
-            )
+            db.query(SurgicalBlock).filter(
+                SurgicalBlock.id.in_(removed_ids), SurgicalBlock.status == "processing"
+            ).update({"status": "grossed"}, synchronize_session=False)
 
         if added_ids:
             new_items = [TissueProcessingItem(run_id=run_id, block_id=b_id, status="in_machine") for b_id in added_ids]
@@ -236,11 +266,11 @@ def update_run_status(
     block_out_total: int = None,
     confirmed_block_ids: list[int] = None,
 ):
-    db_run = (
-        db.query(TissueProcessingRun).filter(TissueProcessingRun.id == run_id).first()
-    )
+    db_run = _lock_run(db, run_id)
     if not db_run:
         return None
+    if db_run.status == "completed":
+        raise _run_completed(db_run)
 
     if status == "completed":
         # 🌟 เพิ่ม confirmed_block_ids ตรงนี้เพื่อให้ค่าส่งไปถึงฟังก์ชันข้างล่าง
@@ -315,12 +345,15 @@ def complete_processing_run(
 ):
     """
     confirmed_block_ids: รายการ ID ของตลับที่สแกนออกจริง (ถ้ามีระบบสแกนออก)
+
+    ปิดรอบได้ครั้งเดียว — ปิดซ้ำจะดึงบล็อกที่ฝัง ตัด หรือเก็บไปแล้วกลับมาเป็น
+    "processed" หรือ "grossed"
     """
-    db_run = (
-        db.query(TissueProcessingRun).filter(TissueProcessingRun.id == run_id).first()
-    )
+    db_run = _lock_run(db, run_id)
     if not db_run:
         return None
+    if db_run.status == "completed":
+        raise _run_completed(db_run)
 
     try:
         # 1. อัปเดตข้อมูลภาพรวมของ Run

@@ -9,6 +9,7 @@ from app.schemas.slide_dispatch import (
     SlideDispatchPagination,
     SlideDispatchRunResponse,  # ใช้ตัวนี้แทน SlideDispatchResponse ในบางจุด
 )
+from app.core.roles import CAN_DISPATCH_SLIDES
 from app.crud import slide_dispatch as crud
 from app.models.user import User
 from app.dependencies.auth import get_current_user
@@ -37,7 +38,7 @@ async def verify_accession(
 async def dispatch_slide_bulk(
     obj_in: SlideDispatchBulkCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(CAN_DISPATCH_SLIDES),
 ):
     """
     บันทึกการส่งสไลด์แบบกลุ่ม: สร้าง 1 Run และหลาย Items
@@ -70,9 +71,9 @@ async def read_dispatches(
 async def remove_dispatch(
     run_id: int,  # 🚩 เปลี่ยนจาก dispatch_id เป็น run_id เพื่อให้ลบทั้งใบ
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(CAN_DISPATCH_SLIDES),
 ):
-    # ฟังก์ชันนี้ใน CRUD จะทำการ reset สถานะเคสทั้งหมดในใบนั้นและลบ Header
+    # คืนสถานะเฉพาะเคสที่ยังอยู่ที่ "slide sent" แล้วลบทั้งใบ
     success = crud.delete_slide_dispatch(db, run_id)
     if not success:
         raise HTTPException(status_code=404, detail="Slide dispatch run not found")
