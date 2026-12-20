@@ -17,6 +17,7 @@ import type {
   TissueProcessingRunRow,
   TissueProcessStats,
 } from "../../types/surgicalReport";
+import { downloadCsv } from "../../utils/exportCsv";
 import logger from "../../utils/logger";
 
 const { RangePicker } = DatePicker;
@@ -29,20 +30,6 @@ const nameRender = (v: string) => (
     {v}
   </span>
 );
-
-// ─── generic CSV helper ────────────────────────────────────────────────────────
-function downloadCsv(filename: string, header: string[], rows: (string | number)[][]) {
-  const all = [header, ...rows]
-    .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))
-    .join("\n");
-  const blob = new Blob(["﻿" + all], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 // ─── generic summary footer ───────────────────────────────────────────────────
 function SummaryRow({ cells }: { cells: { value: number; color: string }[] }) {
@@ -83,11 +70,11 @@ const EmbedTable: React.FC<{ rows: TissueProcessEmbedRow[]; dateRange: [Dayjs | 
   const exportCsv = () => {
     const s = dateRange[0]?.format("YYYY-MM-DD") ?? "";
     const e = dateRange[1]?.format("YYYY-MM-DD") ?? "";
-    downloadCsv(
-      `embedding_${s}_${e}.csv`,
+    downloadCsv(`embedding_${s}_${e}.csv`, [
       ["#", "Staff", "Blocks"],
-      [...rows.map((r, i) => [i + 1, r.full_name, r.block_count]), ["", "รวม", total]],
-    );
+      ...rows.map((r, i) => [i + 1, r.full_name, r.block_count]),
+      ["", "รวม", total],
+    ]);
   };
   return (
     <WorkloadTable
@@ -134,14 +121,11 @@ const SectionTable: React.FC<{ rows: TissueProcessSectionRow[]; dateRange: [Dayj
   const exportCsv = () => {
     const s = dateRange[0]?.format("YYYY-MM-DD") ?? "";
     const e = dateRange[1]?.format("YYYY-MM-DD") ?? "";
-    downloadCsv(
-      `sectioning_${s}_${e}.csv`,
+    downloadCsv(`sectioning_${s}_${e}.csv`, [
       ["#", "Staff", "Blocks", "Slides"],
-      [
-        ...rows.map((r, i) => [i + 1, r.full_name, r.block_count, r.slide_count]),
-        ["", "รวม", totalBlocks, totalSlides],
-      ],
-    );
+      ...rows.map((r, i) => [i + 1, r.full_name, r.block_count, r.slide_count]),
+      ["", "รวม", totalBlocks, totalSlides],
+    ]);
   };
   return (
     <WorkloadTable
@@ -185,11 +169,11 @@ const StainTable: React.FC<{ rows: TissueProcessStainRow[]; dateRange: [Dayjs | 
   const exportCsv = () => {
     const s = dateRange[0]?.format("YYYY-MM-DD") ?? "";
     const e = dateRange[1]?.format("YYYY-MM-DD") ?? "";
-    downloadCsv(
-      `staining_${s}_${e}.csv`,
+    downloadCsv(`staining_${s}_${e}.csv`, [
       ["#", "Staff", "Slides"],
-      [...rows.map((r, i) => [i + 1, r.full_name, r.slide_count]), ["", "รวม", total]],
-    );
+      ...rows.map((r, i) => [i + 1, r.full_name, r.slide_count]),
+      ["", "รวม", total],
+    ]);
   };
   return (
     <WorkloadTable
@@ -272,14 +256,11 @@ const TissueProcessingTable: React.FC<{ rows: TissueProcessingRunRow[]; dateRang
   const exportCsv = () => {
     const s = dateRange[0]?.format("YYYY-MM-DD") ?? "";
     const e = dateRange[1]?.format("YYYY-MM-DD") ?? "";
-    downloadCsv(
-      `tissue_processing_${s}_${e}.csv`,
+    downloadCsv(`tissue_processing_${s}_${e}.csv`, [
       ["#", "Staff", "Runs", "Blocks"],
-      [
-        ...rows.map((r, i) => [i + 1, r.full_name, r.run_count, r.block_count]),
-        ["", "รวม", totalRuns, totalBlocks],
-      ],
-    );
+      ...rows.map((r, i) => [i + 1, r.full_name, r.run_count, r.block_count]),
+      ["", "รวม", totalRuns, totalBlocks],
+    ]);
   };
   return (
     <WorkloadTable

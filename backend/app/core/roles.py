@@ -115,9 +115,15 @@ CAN_MANAGE_SPECIMEN_STORAGE = RoleChecker(["admin", "lab_manager", "gross", "his
 CAN_APPROVE_SPECIMEN_DISPOSAL = RoleChecker(["admin", "lab_manager", "senior_pathologist"])
 
 # --- การจัดเก็บสไลด์ (Slide Storage) ---
-# ตรงกับ pagePermissions["slide-storage"] ฝั่ง frontend ใช้กับการแก้ไขรอบที่เก็บ
-# ไปแล้ว (ย้ายตำแหน่ง/เพิ่ม/ถอนสไลด์) — route เดิมของหน้านี้ยังไม่มี role gate
+# ตรงกับ pagePermissions["slide-storage"] ฝั่ง frontend ใช้กับทุก route ที่เขียน
+# (เก็บ แก้ไขรอบ ทำลาย ลบรอบ) — การอ่านยังเปิดให้ทุก role ในแล็บ
 CAN_MANAGE_SLIDE_STORAGE = RoleChecker(["admin", "lab_manager", "histo"])
+
+# --- การจัดเก็บบล็อก (Block Storage) ---
+# กว้างกว่าสไลด์ตรงที่มี gross: แท็บ Block Storage / Block Disposal อยู่ในหน้า
+# Block Management (pagePermissions["surgical-blocks"]) ซึ่งเป็นหน้าของ gross ด้วย
+# ไม่ใช่แค่หน้า "block-storage" การอ่านเปิดไว้เพราะหน้า accession แสดงที่เก็บบล็อก
+CAN_MANAGE_BLOCK_STORAGE = RoleChecker(["admin", "lab_manager", "gross", "histo"])
 
 # --- การจัดเก็บและทำลายสิ่งส่งตรวจ Non-Gyne Cytology ---
 # คนที่จับสิ่งส่งตรวจ non-gyne (fluid/FNA/sputum) จริงคือ cytotechnologist ไม่ใช่

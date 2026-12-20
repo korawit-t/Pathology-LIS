@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime, date, time
 from app.utils.time import local_now
 from app.utils import storage_paths
+from app.utils.case_lock import assert_request_file_deletable
 from app.utils.file_handler import validate_and_sanitize
 from app.utils.storage_paths import resolve_stored_file
 from app.crud.consult_pdf import save_consult_pdf, clear_consult_pdf, approve_consult_pdf
@@ -759,6 +760,7 @@ def delete_request_file(
 
     case = db.query(SurgicalCase).filter(SurgicalCase.id == req_file.case_id).first()
     assert_hospital_scoped_access(current_user, case.hospital_id if case else None)
+    assert_request_file_deletable(db, case)
 
     # Delete physical file
     stored_file = resolve_stored_file(req_file.file_path)

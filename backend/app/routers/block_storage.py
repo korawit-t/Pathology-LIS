@@ -5,6 +5,7 @@ from typing import List
 from app.db.database import get_db
 from app.crud import block_storage as crud
 from app.schemas import block_storage as schemas
+from app.core.roles import CAN_MANAGE_BLOCK_STORAGE
 from app.dependencies.auth import get_current_user
 from app.models.user import User
 
@@ -26,7 +27,7 @@ def read_pending_blocks_tree(db: Session = Depends(get_db)):
 def create_block_storage_batch(
     payload: schemas.BlockStorageRunCreateBatch,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(CAN_MANAGE_BLOCK_STORAGE),
 ):
     """
     บันทึกการจัดเก็บแบบทีละหลายตลับ (Batch Storage)
@@ -97,13 +98,15 @@ def read_disposed_block_details(
 def dispose_blocks(
     payload: schemas.BlockDisposeRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(CAN_MANAGE_BLOCK_STORAGE),
 ):
     return crud.dispose_block_details(db, detail_ids=payload.detail_ids, user_id=current_user.id)
 
 @router.delete("/runs/{run_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_block_storage_run(
-    run_id: int, db: Session = Depends(get_db)
+    run_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(CAN_MANAGE_BLOCK_STORAGE),
 ):
     """
     ลบรอบการจัดเก็บ 

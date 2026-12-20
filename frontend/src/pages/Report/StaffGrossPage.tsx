@@ -25,6 +25,7 @@ import dayjs from "dayjs";
 import type { Dayjs } from "dayjs";
 import SurgicalReportService from "../../services/surgicalReportService";
 import type { StaffGrossRow, StaffGrossItem } from "../../types/surgicalReport";
+import { downloadCsv } from "../../utils/exportCsv";
 import logger from "../../utils/logger";
 
 const { RangePicker } = DatePicker;
@@ -71,16 +72,7 @@ const GrossStaffTable: React.FC<GrossStaffTableProps> = ({ rows, role, dateRange
       }
       dataRows.push([staff.full_name, "รวม", staff.specimen_count]);
     }
-    const csv = [header, ...dataRows]
-      .map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))
-      .join("\n");
-    const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `gross_${role}_${start}_${end}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsv(`gross_${role}_${start}_${end}.csv`, [header, ...dataRows]);
   };
 
   if (rows.length === 0) {

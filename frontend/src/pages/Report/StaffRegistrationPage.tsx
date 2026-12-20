@@ -6,6 +6,7 @@ import dayjs from "dayjs";
 import type { Dayjs } from "dayjs";
 import SurgicalReportService from "../../services/surgicalReportService";
 import type { StaffRegistrationRow } from "../../types/surgicalReport";
+import { downloadCsv } from "../../utils/exportCsv";
 import logger from "../../utils/logger";
 
 const { RangePicker } = DatePicker;
@@ -122,17 +123,7 @@ const StaffRegistrationPage: React.FC = () => {
     const totalAll = rows.reduce((s, r) => s + r.total, 0);
     dataRows.push(["", "รวมทั้งหมด", totalSurg, totalGy, totalNg, totalAll]);
 
-    const csv = [header, ...dataRows]
-      .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(","))
-      .join("\n");
-
-    const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `staff_registration_${start}_${end}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsv(`staff_registration_${start}_${end}.csv`, [header, ...dataRows]);
   };
 
   const totalSurgical = rows.reduce((s, r) => s + r.surgical, 0);

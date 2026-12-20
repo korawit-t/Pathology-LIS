@@ -13,9 +13,16 @@
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from app.enums.case_states import SURGICAL_SIGNED, is_content_locked
+from app.enums.case_states import (
+    GYNE_SIGNED,
+    NONGYNE_SIGNED,
+    SURGICAL_SIGNED,
+    is_content_locked,
+)
 from app.models.gyne_cyto_case import GyneCytologyCase
+from app.models.gyne_cyto_report import GyneCytoReport
 from app.models.nongyne_cyto_case import NongyneCytologyCase
+from app.models.nongyne_cyto_report import NongyneCytoReport
 from app.models.surgical_case import SurgicalCase
 from app.models.surgical_diagnosis import SurgicalDiagnosis
 from app.models.surgical_report import SurgicalReport
@@ -126,3 +133,41 @@ def assert_gyne_case_id_unlocked(db: Session, case_id: int) -> None:
 def assert_nongyne_case_id_unlocked(db: Session, case_id: int) -> None:
     """สำหรับ endpoint ที่มีแต่ image row อยู่ในมือ ยังไม่ได้ดึงเคส."""
     assert_nongyne_case_unlocked(db.get(NongyneCytologyCase, case_id))
+
+
+# ชนิดเคส → (model ของเคส, model ของรายงาน, สถานะที่แปลว่าผลออกไปแล้ว)
+_RESULT_OUT = (
+    (SurgicalCase, SurgicalReport, SURGICAL_SIGNED),
+    (GyneCytologyCase, GyneCytoReport, GYNE_SIGNED),
+    (NongyneCytologyCase, NongyneCytoReport, NONGYNE_SIGNED),
+)
+
+
+def assert_request_file_deletable(db: Session, case) -> None:
+    """
+    ใบส่งตรวจของเคสที่ออกผลแล้วลบไม่ได้ — เป็นหลักฐานว่าผลนั้นออกให้ใคร จากคำขออะไร
+
+    แคบกว่าการ์ดรูปด้านบน: รออนุมัติยังลบได้ เพราะผลยังไม่ออก และการเปิด
+    addendum ไม่ปลดล็อก เพราะรายงานฉบับแรกออกไปแล้วบนใบนี้ จึงดูทั้งสถานะเคส
+    และดูว่าเคยมีรายงานที่ publish แล้วหรือยัง (สถานะเคสขยับต่อได้หลังออกผล เช่น
+    addendum รออนุมัติ หรือยกเลิกเคส)
+
+    เคสที่หาไม่เจอปล่อยผ่าน — ให้ endpoint เป็นคนตอบ 404 เอง
+    """
+    if case is None:
+        return
+    report_model, signed = next(
+        (report, signed) for model, report, signed in _RESULT_OUT if isinstance(case, model)
+    )
+    result_out = (
+        case.status in signed
+        or db.query(report_model.id)
+        .filter(report_model.case_id == case.id, report_model.status == "published")
+        .first()
+        is not None
+    )
+    if result_out:
+        raise HTTPException(
+            status_code=423,
+            detail="The report for this case has been issued. Its request form cannot be deleted.",
+        )
