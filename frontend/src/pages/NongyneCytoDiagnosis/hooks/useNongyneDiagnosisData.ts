@@ -244,7 +244,7 @@ export function useNongyneDiagnosisData(
                 diagnosis_order: (opts.prevDiagnosis.diagnosis_order ?? 1) + 1,
                 entry_type: "Addendum",
               }
-            : {}),
+            : { signers }),
         });
       }
       return { isCreate };

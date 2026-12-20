@@ -42,12 +42,13 @@ def read_diagnoses_by_case(
 )
 def create_nongyne_diagnosis(
     payload: schemas.NongyneDiagnosisCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """
     สร้าง Diagnosis ใหม่ (Original) สำหรับ Case
     """
-    return crud.create_nongyne_diagnosis(db, obj_in=payload)
+    return crud.create_nongyne_diagnosis(db, obj_in=payload, actor_id=current_user.id)
 
 @router.put(
     "/{diag_id}",

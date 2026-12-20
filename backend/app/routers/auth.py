@@ -56,6 +56,14 @@ FREE_LOGIN_ATTEMPTS = 3
 LOGIN_BACKOFF_BASE_SECONDS = 30
 LOGIN_BACKOFF_MAX_SECONDS = 300
 
+# What every refused sign-in says: a wrong password, an unknown username, and
+# any attempt while the delay above is running. It mentions the delay to
+# everyone because it cannot say it only to the account that is under one.
+LOGIN_REFUSED_DETAIL = (
+    "Incorrect username or password. After several failed attempts, sign-in is "
+    f"paused for up to {LOGIN_BACKOFF_MAX_SECONDS // 60} minutes, even with the right password."
+)
+
 
 def _login_backoff_seconds(consecutive_failures: int) -> int:
     """How long logins stay blocked after `consecutive_failures` failures."""
@@ -213,7 +221,7 @@ def login_for_access_token(
     throttled = bool(user and user.locked_until and user.locked_until > now)
 
     def _reject_unauthenticated():
-        """The single response anyone without valid credentials ever sees."""
+        """The single response anyone who did not get in ever sees."""
         db.add(AuditLog(
             user_id=None,
             action="LOGIN_FAILED",
@@ -224,25 +232,22 @@ def login_for_access_token(
         db.commit()
         return HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password",
+            detail=LOGIN_REFUSED_DETAIL,
             headers={"WWW-Authenticate": "Bearer"},
         )
 
     if throttled:
         # Attempts inside the window are refused whether or not the password is
-        # right, which is what actually slows guessing down. They deliberately
-        # do NOT advance the counter: letting them would hand an attacker an
-        # easy way to hold someone else's account at the maximum delay forever.
-        if not password_ok:
-            raise _reject_unauthenticated()
-        # Reaching here means the caller proved they know the password, so
-        # telling them how long to wait gives an attacker nothing.
-        retry_after = max(1, int((user.locked_until - now).total_seconds()) + 1)
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Too many failed attempts. Try again in {_humanize_seconds(retry_after)}.",
-            headers={"Retry-After": str(retry_after)},
-        )
+        # right, and answered the same way either way. A right password used to
+        # get its own 429 with the seconds left, on the reasoning that its owner
+        # had already proved they know it — but that answer is what tells a
+        # guesser which guess was right. They could keep guessing through the
+        # window, unslowed by the delay, and sign in when it lapsed.
+        #
+        # They deliberately do NOT advance the counter: letting them would hand
+        # an attacker an easy way to hold someone else's account at the maximum
+        # delay forever.
+        raise _reject_unauthenticated()
 
     if not user or not password_ok:
         if user:

@@ -290,6 +290,12 @@ def _guard_finalized(db: Session, case_id: int, user: User) -> None:
         )
 
 
+def _is_released(case: dict) -> bool:
+    """Signed out, and not cancelled since. Cancelling a reported case is how a
+    result is taken back, so it stops being readable on the referring side."""
+    return case.get("status") == "reported" and not case.get("is_cancelled")
+
+
 def _assert_result_released(case: dict, current_user: User) -> None:
     """The referring side only ever sees a result a pathologist has signed out.
 
@@ -303,7 +309,7 @@ def _assert_result_released(case: dict, current_user: User) -> None:
     Mirrors gyne_cyto_case.get_outlab_test_result. Lab staff are not gated —
     previewing before sign-out is how the result gets reviewed.
     """
-    if case.get("status") == "reported":
+    if _is_released(case):
         return
     if CLINICIAN_FACING_ROLES.intersection(current_user.roles or []):
         raise HTTPException(
@@ -321,7 +327,7 @@ def _without_unreleased_result(case: dict, current_user: User) -> dict:
     shows the case and its status. Safe for the lab's own screens: the result
     editor reloads the case through GET /{case_id}, which leaves the result
     in for anyone who may write it."""
-    if case.get("status") == "reported":
+    if _is_released(case):
         return case
     if CLINICIAN_FACING_ROLES.intersection(current_user.roles or []):
         return {**case, "result_text": None, "outlab_pdf_path": None}

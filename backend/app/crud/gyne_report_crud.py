@@ -9,6 +9,7 @@ from app.models.system_setting import SystemSetting
 from app.models.user import User
 from app.schemas.report_approval import ReportApproveRequest
 from app.utils.report_approval import APPROVE_ACTIONS, REJECT_ACTIONS, assert_awaiting_approval
+from app.utils.release_guard import assert_not_cancelled
 from app.utils.time import local_now
 
 
@@ -33,6 +34,8 @@ def process_gyne_report_approval(
         else None
     )
     assert_not_awaiting_qc(db, db_case, attempted=f"approval:{action}", user_id=current_user.id)
+    if action in APPROVE_ACTIONS:
+        assert_not_cancelled(db_case)
     # Approving a report that isn't pending would publish one a reviewer sent
     # back (a Disagree leaves it in draft) without the correction or a fresh
     # review.
@@ -120,7 +123,7 @@ def process_gyne_report_approval(
 
         if db_report.case_id is not None:
             db_case = db.query(GyneCytologyCase).filter(GyneCytologyCase.id == db_report.case_id).first()
-            if db_case:
+            if db_case and not db_case.is_cancelled:
                 db_case.status = "screened"  # Back to screened state for correction
                 db_case.is_reported = False
 

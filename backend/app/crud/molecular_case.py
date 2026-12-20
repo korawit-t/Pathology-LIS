@@ -4,7 +4,7 @@ import re
 import uuid
 from datetime import datetime
 
-from fastapi import UploadFile
+from fastapi import HTTPException, UploadFile
 from sqlalchemy import and_, case as sql_case, func, literal, or_
 from sqlalchemy.orm import Session, selectinload
 
@@ -18,6 +18,7 @@ from app.schemas.molecular_case import MolecularCaseCreate, MolecularCaseUpdate
 from app.core.config import BACKEND_DIR
 from app.utils import storage_paths
 from app.utils.file_handler import validate_and_sanitize
+from app.utils.release_guard import assert_not_cancelled
 from app.utils.storage_paths import file_uri, find_for_report, resolve_stored_file
 from app.utils.time import local_now
 from app.crud.organization import resolve_lab_header
@@ -577,10 +578,31 @@ _DEMOGRAPHIC_FIELDS = {
 }
 
 
+def _assert_still_open(case: MolecularCase) -> None:
+    """423 once the case is reported or cancelled, the same rule the result
+    page and the case list lock on (``isLocked`` in MolecularCaseDetailPage).
+
+    There is no report row behind a Molecular result: the clinician's list and
+    the PDF are both built from this row each time they are opened. So a change
+    here after sign-out rewrote the released result in place, under the name
+    and time of whoever had signed it.
+    """
+    assert_not_cancelled(case)
+    if case.status == "reported":
+        raise HTTPException(
+            status_code=423,
+            detail=(
+                f"Case {case.accession_no or case.id} has already been reported. "
+                "Its result and registration details can no longer be changed."
+            ),
+        )
+
+
 def update_molecular_case(db: Session, case_id: int, obj_in: MolecularCaseUpdate) -> dict | None:
     case = _get_case_obj(db, case_id)
     if not case:
         return None
+    _assert_still_open(case)
     update_data = obj_in.model_dump(exclude_unset=True)
     if case.parent_case_id is not None and _DEMOGRAPHIC_FIELDS & update_data.keys():
         raise ValueError("Demographic fields can only be edited on standalone Molecular cases.")
@@ -594,6 +616,7 @@ def finalize_molecular_case(db: Session, case_id: int, reported_by_id: int, resu
     case = _get_case_obj(db, case_id)
     if not case:
         return None
+    _assert_still_open(case)
     if result_text is not None:
         case.result_text = result_text
     if _is_blank_rich_text(case.result_text) and not case.outlab_pdf_path:

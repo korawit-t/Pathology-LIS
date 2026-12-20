@@ -13,6 +13,9 @@ TRACKED_MODELS = {
     "GyneCytoDiagnosis",
     "NongyneDiagnosis",
     "NongyneCytoDiagnosis",
+    # Holds its own result, with no report rows or versions behind it: the
+    # audit row is the only record of what a result said before it changed.
+    "MolecularCase",
     "User",
 }
 

@@ -5,7 +5,8 @@ from app.crud.system_setting import get_settings as get_system_settings
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from app.utils.time import local_now
-from app.utils.signatures import reconcile_signatures
+from app.utils.release_guard import assert_not_cancelled
+from app.utils.signatures import NO_SIGNER_DETAIL, reconcile_signatures, signers_left_out
 from app.utils.storage_paths import find_for_report
 from app.models.gyne_cyto_report import GyneCytoReport, GyneReportStatus, GyneReportType, GyneReportSigner
 from app.models.gyne_cyto_case import GyneCytologyCase
@@ -82,6 +83,16 @@ def _fmt_dt(val) -> str | None:
     return dt.strftime("%d/%m/%Y %H:%M")
 
 
+def _signers_on_record(db: Session, case_id: int) -> List[dict]:
+    """The signer list saved on the case's current diagnosis."""
+    current_diag = (
+        db.query(GyneDiagnosis)
+        .filter(GyneDiagnosis.case_id == case_id, GyneDiagnosis.is_current == True)
+        .first()
+    )
+    return (current_diag.signers or []) if current_diag else []
+
+
 def _verified_signers(
     db: Session, case_id: int, signers: List[dict] | None, current_user_id: int | None
 ) -> List[dict] | None:
@@ -91,14 +102,9 @@ def _verified_signers(
     settings = db.query(SystemSetting).first()
     if not (settings and settings.require_all_gyne_sign) or not signers:
         return signers
-    current_diag = (
-        db.query(GyneDiagnosis)
-        .filter(GyneDiagnosis.case_id == case_id, GyneDiagnosis.is_current == True)
-        .first()
-    )
     return reconcile_signatures(
         signers,
-        current_diag.signers if current_diag else None,
+        _signers_on_record(db, case_id),
         current_user_id,
         local_now(),
         actor_signs=True,
@@ -106,21 +112,24 @@ def _verified_signers(
 
 
 def _reject_if_signatures_outstanding(
-    db: Session, signers: List[dict] | None, current_user_id: int | None
+    db: Session, case_id: int, signers: List[dict] | None, current_user_id: int | None
 ) -> None:
     """Block a release while 'Require All Signatures (Gyne)' is on and a listed
-    signer still hasn't signed. Same 409 the approval-path gate in
-    process_gyne_report_approval() raises."""
+    signer still hasn't signed — listed in the request or on the saved
+    diagnosis — or when nobody is listed at all. Same 409 the approval-path
+    gate in process_gyne_report_approval() raises."""
     settings = db.query(SystemSetting).first()
     if not (settings and settings.require_all_gyne_sign):
         return
     pending = [
         s
-        for s in (signers or [])
+        for s in [*(signers or []), *signers_left_out(signers, _signers_on_record(db, case_id))]
         if not s.get("signed_at")
         and not (current_user_id and s.get("user_id") == current_user_id)
     ]
     if not pending:
+        if not signers:
+            raise HTTPException(status_code=409, detail=NO_SIGNER_DETAIL)
         return
     raise HTTPException(status_code=409, detail=outstanding_signatures_detail(db, pending))
 
@@ -379,6 +388,8 @@ def publish_gyne_report(
     report_data = prepare_gyne_report_data(db, case_id)
     if not report_data:
         raise HTTPException(status_code=404, detail="Case or Diagnosis not found")
+    db_case = db.query(GyneCytologyCase).filter(GyneCytologyCase.id == case_id).first()
+    assert_not_cancelled(db_case)
 
     # Publishing again while the case awaits QC would re-roll the routing below
     # — a NILM call gets a fresh ~90% chance to go straight out — so the
@@ -386,7 +397,7 @@ def publish_gyne_report(
     # take a case out of pending_review.
     assert_not_awaiting_qc(
         db,
-        db.query(GyneCytologyCase).filter(GyneCytologyCase.id == case_id).first(),
+        db_case,
         attempted="publish",
         user_id=current_user_id,
     )
@@ -398,7 +409,7 @@ def publish_gyne_report(
     # has signed when the setting is on; this is the server-side backstop —
     # judged on the signatures on record, not the ones the request claims.
     signers = _verified_signers(db, case_id, signers, current_user_id)
-    _reject_if_signatures_outstanding(db, signers, current_user_id)
+    _reject_if_signatures_outstanding(db, case_id, signers, current_user_id)
 
     # Nothing goes out while a consult is out of the lab or its result hasn't
     # been approved — the approver signs the printed cover.
@@ -684,6 +695,8 @@ def complete_gyne_review(
             user_id=reviewer_id,
             reason="self_review",
         )
+    if review_result != "disagree":
+        assert_not_cancelled(db_case)
 
     db_case.reviewed_by_id = reviewer_id
     db_case.reviewed_at = local_now()

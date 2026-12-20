@@ -5,8 +5,11 @@ from app.crud.report_images import surgical_images_snapshot
 from app.crud.surgical_block_stain import mark_case_stains_reported, mark_case_stains_released
 from app.schemas.surgical_bulk import BulkSaveDraft
 import logging
+from fastapi import HTTPException
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, or_
+from app.utils.release_guard import assert_not_cancelled
+from app.utils.signatures import NO_SIGNER_DETAIL
 from app.utils.time import local_now
 from app.models.surgical_case import SurgicalCase
 from app.models.surgical_diagnosis import SurgicalDiagnosis
@@ -320,7 +323,15 @@ def finalize_and_snapshot_orchestrator(
     db: Session, case_id: int, data: BulkSaveDraft, current_user_id: int
 ):
     try:
+        # The diagnosis is saved under the body's case_id and the sign-out runs on
+        # the one in the URL: two different ids saved one case and signed another.
+        if data.case_id != case_id:
+            raise HTTPException(
+                status_code=422,
+                detail=f"This sign-out is for case {case_id} but carries the diagnosis of case {data.case_id}.",
+            )
         db_case = db.query(SurgicalCase).filter(SurgicalCase.id == case_id).first()
+        assert_not_cancelled(db_case)
         # Nothing goes out while a consult is out of the lab or its result
         # hasn't been approved — the approver signs the printed cover.
         consult_crud.assert_releasable(db, "surgical", case_id)
@@ -449,19 +460,21 @@ def finalize_and_snapshot_orchestrator(
 
         db.flush()
 
-        pending_count = (
-            db.query(ReportSigner)
-            .filter(
+        round_signatures = [
+            signed_at
+            for (signed_at,) in db.query(ReportSigner.signed_at).filter(
                 ReportSigner.report_id == report.id,
                 ReportSigner.diagnosis_order == current_order_no,
-                ReportSigner.signed_at == None,
             )
-            .count()
-        )
+        ]
         settings = db.query(SystemSetting).first()
         require_all = settings.require_all_pathologists_sign if settings else True
         if require_all:
-            should_move_to_approval = pending_count == 0
+            # "Everyone listed has signed" is also true of an empty list, which
+            # published a report nobody had signed.
+            if not round_signatures:
+                raise HTTPException(status_code=409, detail=NO_SIGNER_DETAIL)
+            should_move_to_approval = all(round_signatures)
         else:
             should_move_to_approval = (
                 db.query(ReportSigner)

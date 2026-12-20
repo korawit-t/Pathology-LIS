@@ -9,6 +9,7 @@ from app.models.surgical_report import (
 from app.schemas.report_approval import ReportApproveRequest
 from app.models.user import User
 from app.utils.report_approval import APPROVE_ACTIONS, REJECT_ACTIONS, assert_awaiting_approval
+from app.utils.release_guard import assert_not_cancelled
 from app.utils.time import local_now
 from app.models.surgical_case import SurgicalCase
 from app.models.surgical_diagnosis import (
@@ -18,6 +19,20 @@ from app.enums.case_status import CaseStatus
 from app.crud import his_export_log as his_export_crud
 from app.crud.surgical_report import build_surgical_export_payload
 from app.crud.surgical_block_stain import mark_case_stains_released, unmark_unreleased_stains
+
+
+def _round_of(db: Session, report: SurgicalReport) -> int:
+    """The diagnosis round (``diagnosis_order``) this report signs out.
+
+    Its signer rows carry the round they signed. A report with none falls back
+    to its version number, as add_signer_to_report does."""
+    orders = [
+        order
+        for (order,) in db.query(ReportSigner.diagnosis_order)
+        .filter(ReportSigner.report_id == report.id, ReportSigner.diagnosis_order.isnot(None))
+        .all()
+    ]
+    return max(orders) if orders else (report.version_no or 1)
 
 
 def process_report_approval(
@@ -30,6 +45,10 @@ def process_report_approval(
     action = req.action.upper().strip()
     now = local_now()
     assert_awaiting_approval(db_report, action)
+    if action in APPROVE_ACTIONS and db_report.case_id is not None:
+        assert_not_cancelled(
+            db.query(SurgicalCase).filter(SurgicalCase.id == db_report.case_id).first()
+        )
 
     # 1. บันทึก Log
     approval_log = ReportApprovalLog(
@@ -63,9 +82,12 @@ def process_report_approval(
         )
 
         if db_report.case_id is not None:
+            # Only the round this report carries. Signing every open draft of
+            # the case also signed a later round somebody was still writing.
             db.query(SurgicalDiagnosis).filter(
                 SurgicalDiagnosis.case_id == db_report.case_id,
                 SurgicalDiagnosis.status == "draft",
+                SurgicalDiagnosis.diagnosis_order == _round_of(db, db_report),
             ).update({"status": "signed", "diagnosis_at": now})
 
             db_case = db.query(SurgicalCase).filter(SurgicalCase.id == db_report.case_id).first()
@@ -93,18 +115,24 @@ def process_report_approval(
             db.query(SurgicalCase).filter(SurgicalCase.id == db_report.case_id).first()
         )
         if db_case:
-            db_case.is_reported = False
-            # 🚩 ถอยสถานะกลับไปเป็น grossing/processing/working
-            # (หรือรักษาตาม is_slide_prepped เป็นหลัก)
-            if db_case.is_slide_prepped:
-                db_case.status = CaseStatus.STAINED.value # กลับมาดู/ซ่อมที่หน้าสไลด์
-            else:
-                db_case.status = CaseStatus.GROSSED.value
+            # Sending a cancelled case's report back clears it from the queue
+            # and leaves the case cancelled.
+            if not db_case.is_cancelled:
+                db_case.is_reported = False
+                # 🚩 ถอยสถานะกลับไปเป็น grossing/processing/working
+                # (หรือรักษาตาม is_slide_prepped เป็นหลัก)
+                if db_case.is_slide_prepped:
+                    db_case.status = CaseStatus.STAINED.value # กลับมาดู/ซ่อมที่หน้าสไลด์
+                else:
+                    db_case.status = CaseStatus.GROSSED.value
 
-            # ปรับ Diagnosis กลับเป็น Draft
+            # ปรับ Diagnosis กลับเป็น Draft — only the round being sent back:
+            # an addendum a reviewer returns must not reopen the diagnoses of
+            # the report already published before it.
             db.query(SurgicalDiagnosis).filter(
                 SurgicalDiagnosis.case_id == db_report.case_id,
                 SurgicalDiagnosis.status == "signed",
+                SurgicalDiagnosis.diagnosis_order == _round_of(db, db_report),
             ).update({"status": "draft", "diagnosis_at": None})
 
             # The sign-off didn't go out: its stains wait for the next one.
