@@ -173,8 +173,11 @@ def get_reports_by_case(db: Session, case_id: int):
     )
 
 
-def get_all_reports(db: Session, skip: int = 0, limit: int = 20, search: str = None, status: str = None, is_print: bool = None, unprinted_first: bool = False):
+def get_all_reports(db: Session, skip: int = 0, limit: int = 20, search: str = None, status: str = None, is_print: bool = None, unprinted_first: bool = False, exclude_cancelled_cases: bool = False):
     query = db.query(NongyneCytoReport).join(NongyneCytologyCase)
+
+    if exclude_cancelled_cases:
+        query = query.filter(NongyneCytologyCase.is_cancelled.isnot(True))
 
     if status:
         query = query.filter(NongyneCytoReport.status == status)
@@ -654,6 +657,7 @@ def _enrich_report_data(data: dict, db: Session, case_id: int, images: list | No
 def get_nongyne_snapshot_pdf_data(db: Session, report: NongyneCytoReport) -> dict:
     """Build PDF data from a specific immutable report snapshot (ไม่ดึง live data)."""
     data = {c.name: getattr(report, c.name) for c in report.__table__.columns}
+    data["is_cancelled"] = bool(report.case and report.case.is_cancelled)
 
     if report.signers_snapshot:
         data["signers"] = report.signers_snapshot
@@ -694,7 +698,11 @@ def get_nongyne_report_pdf(db: Session, report: NongyneCytoReport) -> bytes:
     data = get_nongyne_snapshot_pdf_data(db, report)
     settings = get_system_settings(db)
     active_template = f"reports/{settings.nongyne_report_template or 'nongyne_cyto_report_template.html'}"
-    pdf_blob = pdf_service.generate_pdf_blob(data, template_name=active_template, is_preview=False)
+    pdf_blob = pdf_service.generate_pdf_blob(
+        data,
+        template_name=active_template,
+        is_preview=report.status != NongyneReportStatus.PUBLISHED,
+    )
     from app.services.consult_cover import prepend_consult_covers
 
     return prepend_consult_covers(db, pdf_blob, data, case_type="nongyne", case_id=report.case_id)

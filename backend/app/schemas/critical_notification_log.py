@@ -34,6 +34,7 @@ class CriticalNotificationLogResponse(BaseModel):
     recipient_role: Optional[str] = None
     note: Optional[str] = None
     notified_channel_names: Optional[List[str]] = None
+    failed_channel_names: Optional[List[str]] = None  # picked, but the message did not go out
     notified_by_id: Optional[int] = None
     notified_by: Optional[UserBrief] = None
     created_at: datetime

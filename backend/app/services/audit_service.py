@@ -1,4 +1,4 @@
-from sqlalchemy import event, inspect
+from sqlalchemy import event, inspect, select
 from sqlalchemy.orm import Session
 from app.context import current_user_id, current_ip
 
@@ -14,19 +14,16 @@ TRACKED_MODELS = {
     "NongyneDiagnosis",
     "NongyneCytoDiagnosis",
     "User",
+    # Identity (name, CID, birth date): a wrong edit puts results on the wrong
+    # person, and the row itself keeps no history.
+    "Patient",
 }
 
-# Columns to exclude from snapshots.
-# Security: never log credentials.
-# Size: skip large free-text fields that bloat the JSON payload — the diff
-# for UPDATE already captures only changed columns, so these only matter
-# for CREATE/DELETE snapshots.
-EXCLUDE_COLUMNS = {
-    # credentials — never log
-    "password_hash",
-    "hashed_password",
-    "refresh_token",
-    # large free-text report fields
+# Large free-text report fields. Left out of CREATE/DELETE snapshots for size,
+# and out of UPDATE diffs while the work is a draft (the surgical form
+# auto-saves). Once it has been signed out an edit is recorded in full, old
+# text and new: see _text_is_signed_out.
+TEXT_COLUMNS = {
     "gross_description",
     "microscopic_description",
     "final_diagnosis",
@@ -35,6 +32,14 @@ EXCLUDE_COLUMNS = {
     "revision_reason",
     "gross_note",
     "clinical_info",
+}
+
+# Columns that are never in an entry.
+EXCLUDE_COLUMNS = {
+    # credentials — never log
+    "password_hash",
+    "hashed_password",
+    "refresh_token",
     # internal timestamps that add noise
     "updated_at",
     "printed_at",
@@ -46,7 +51,7 @@ def _snapshot(obj) -> dict:
     state = inspect(obj)
     result = {}
     for col in state.mapper.column_attrs:
-        if col.key in EXCLUDE_COLUMNS:
+        if col.key in EXCLUDE_COLUMNS or col.key in TEXT_COLUMNS:
             continue
         val = getattr(obj, col.key, None)
         # Convert non-serialisable types
@@ -56,20 +61,66 @@ def _snapshot(obj) -> dict:
     return result
 
 
-def _changed_columns(obj) -> tuple[dict, dict]:
+def _text_is_signed_out(session, obj) -> bool:
+    """Whether the report text held by `obj` has gone out on a sign-out, so a
+    change to it must be on record.
+
+    A surgical diagnosis row says so itself (a later round's draft is its own
+    row). A non-gyne diagnosis and a specimen don't: there it is whether the
+    case has a report past draft.
+    """
+    cls = type(obj).__name__
+    if cls == "SurgicalDiagnosis":
+        before = inspect(obj).attrs.status.load_history().deleted or ()
+        return "signed" in (obj.status, *before)
+    if cls == "SurgicalSpecimen":
+        from app.models.surgical_report import SurgicalReport as report
+    elif cls == "NongyneDiagnosis":
+        from app.models.nongyne_cyto_report import NongyneCytoReport as report
+    else:
+        return True
+    return (
+        session.connection()
+        .execute(
+            select(report.id)
+            .where(report.case_id == obj.case_id, report.status.notin_(["draft", "cancelled"]))
+            .limit(1)
+        )
+        .first()
+        is not None
+    )
+
+
+def _hospital_grants(obj) -> tuple[list[int], list[int]]:
+    """(before, after) hospital ids of a User: whose reports an outside
+    account can read. A relationship, so the column diff never sees it."""
+    hist = inspect(obj).attrs.hospitals.load_history()
+    kept = [h.id for h in hist.unchanged or ()]
+    before = sorted(kept + [h.id for h in hist.deleted or ()])
+    after = sorted(kept + [h.id for h in hist.added or ()])
+    return before, after
+
+
+def _changed_columns(obj, session) -> tuple[dict, dict]:
     """Return (old_values, new_values) dicts for columns that changed."""
     old, new = {}, {}
     state = inspect(obj)
     column_keys = {col.key for col in state.mapper.column_attrs}
+    text_recorded = None
     for attr in state.attrs:
-        # Only plain columns are diffed here — relationships (e.g. User.hospitals)
-        # hold ORM objects that aren't JSON-serialisable and aren't meaningful
-        # as a raw before/after value anyway.
+        # Only plain columns are diffed here — relationships hold ORM objects
+        # that aren't JSON-serialisable and aren't meaningful as a raw
+        # before/after value (User.hospitals is added as ids by the listener).
         if attr.key not in column_keys or attr.key in EXCLUDE_COLUMNS:
             continue
         hist = attr.load_history()
         if not hist.has_changes():
             continue
+        if attr.key in TEXT_COLUMNS:
+            if text_recorded is None:
+                text_recorded = _text_is_signed_out(session, obj)
+            if not text_recorded:
+                continue
         old_val = hist.deleted[0] if hist.deleted else None
         new_val = hist.added[0] if hist.added else None
         if old_val != new_val:
@@ -80,6 +131,43 @@ def _changed_columns(obj) -> tuple[dict, dict]:
             old[attr.key] = old_val
             new[attr.key] = new_val
     return old, new
+
+
+def _created_values(obj) -> dict:
+    values = _snapshot(obj)
+    if type(obj).__name__ == "User":
+        values["hospital_ids"] = _hospital_grants(obj)[1]
+    return values
+
+
+def log_gross_text_edits(session, case_id: int, gross_by_specimen: dict) -> None:
+    """Record gross text about to be written with Query.update(), which never
+    reaches the listener below. Same rule as there: only once the case has
+    been signed out, and only where the text really changes."""
+    from app.models.audit_log import AuditLog
+    from app.models.surgical_specimen import SurgicalSpecimen
+
+    texts = {int(specimen_id): text for specimen_id, text in gross_by_specimen.items()}
+    specimens = (
+        session.query(SurgicalSpecimen)
+        .filter(SurgicalSpecimen.id.in_(texts), SurgicalSpecimen.case_id == case_id)
+        .all()
+    )
+    changed = [s for s in specimens if (s.gross_description or "") != (texts[s.id] or "")]
+    if not changed or not _text_is_signed_out(session, changed[0]):
+        return
+    session.add_all(
+        AuditLog(
+            user_id=current_user_id.get(),
+            action="UPDATE",
+            resource_type="SurgicalSpecimen",
+            resource_id=s.id,
+            old_values={"gross_description": s.gross_description},
+            new_values={"gross_description": texts[s.id]},
+            ip_address=current_ip.get(),
+        )
+        for s in changed
+    )
 
 
 def register_audit_listeners():
@@ -100,7 +188,7 @@ def register_audit_listeners():
                 action="CREATE",
                 resource_type=cls,
                 resource_id=getattr(obj, "id", None),
-                new_values=_snapshot(obj),
+                new_values=_created_values(obj),
                 ip_address=ip,
             ))
 
@@ -108,7 +196,11 @@ def register_audit_listeners():
             cls = type(obj).__name__
             if cls not in TRACKED_MODELS:
                 continue
-            old_vals, new_vals = _changed_columns(obj)
+            old_vals, new_vals = _changed_columns(obj, session)
+            if cls == "User":
+                before, after = _hospital_grants(obj)
+                if before != after:
+                    old_vals["hospital_ids"], new_vals["hospital_ids"] = before, after
             if old_vals:
                 entries.append(AuditLog(
                     user_id=uid,

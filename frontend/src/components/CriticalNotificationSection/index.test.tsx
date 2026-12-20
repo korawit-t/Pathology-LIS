@@ -175,4 +175,46 @@ describe("CriticalNotificationSection", () => {
       expect(screen.getByText("Dr. Smith (แพทย์)")).toBeInTheDocument(),
     );
   });
+
+  describe("after saving", () => {
+    const saveRecord = async () => {
+      mockGetChannels.mockResolvedValue([makeChannel()]);
+      render(<CriticalNotificationSection caseId={10} caseType="SURGICAL" />);
+      fireEvent.click(await screen.findByRole("button", { name: /Add Notification Record/i }));
+      fireEvent.mouseDown(screen.getByRole("combobox", { name: "Type" }));
+      fireEvent.click(await screen.findByTitle("Critical Value"));
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(mockCreate).toHaveBeenCalled());
+    };
+
+    it("names the channels the message did not reach instead of reporting success", async () => {
+      mockCreate.mockResolvedValue(
+        makeRecord({ notified_channel_names: null, failed_channel_names: ["Doctors (LINE)"] }),
+      );
+      await saveRecord();
+
+      expect(await screen.findByText(/NOT sent to: Doctors \(LINE\)/)).toBeInTheDocument();
+      expect(screen.queryByText("Notification saved successfully")).not.toBeInTheDocument();
+    });
+
+    it("reports success when every channel was reached", async () => {
+      mockCreate.mockResolvedValue(
+        makeRecord({ notified_channel_names: ["Doctors (LINE)"], failed_channel_names: null }),
+      );
+      await saveRecord();
+
+      expect(await screen.findByText("Notification saved successfully")).toBeInTheDocument();
+    });
+  });
+
+  it("keeps a failed send visible on the case's records", async () => {
+    mockGetByCaseId.mockResolvedValue({
+      total: 1,
+      items: [makeRecord({ failed_channel_names: ["Doctors (LINE)"] })],
+    });
+    render(<CriticalNotificationSection caseId={10} caseType="SURGICAL" />);
+
+    expect(await screen.findByText("Not Sent To")).toBeInTheDocument();
+    expect(screen.getByText("Doctors (LINE)")).toBeInTheDocument();
+  });
 });

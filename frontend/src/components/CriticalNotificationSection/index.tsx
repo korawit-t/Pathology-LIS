@@ -83,7 +83,7 @@ const CriticalNotificationSection: React.FC<Props> = ({ caseId, caseType, access
     }
     setSaving(true);
     try {
-      await CriticalNotificationService.create({
+      const saved = await CriticalNotificationService.create({
         case_id: caseId,
         case_type: caseType,
         accession_no: accessionNo,
@@ -96,7 +96,16 @@ const CriticalNotificationSection: React.FC<Props> = ({ caseId, caseType, access
           ? values.channel_ids
           : undefined,
       });
-      message.success("Notification saved successfully");
+      const failed = saved?.failed_channel_names ?? [];
+      if (failed.length > 0) {
+        // Nobody got this alert there, so it has to be given another way.
+        message.warning(
+          `Record saved, but the message was NOT sent to: ${failed.join(", ")}. Please notify the recipient another way.`,
+          10,
+        );
+      } else {
+        message.success("Notification saved successfully");
+      }
       form.resetFields();
       setShowForm(false);
       load();
@@ -148,6 +157,17 @@ const CriticalNotificationSection: React.FC<Props> = ({ caseId, caseType, access
           "—"
         ),
     },
+    ...(records.some((r) => r.failed_channel_names?.length)
+      ? [
+          {
+            title: "Not Sent To",
+            dataIndex: "failed_channel_names",
+            width: 160,
+            render: (v?: string[] | null) =>
+              v?.length ? v.map((n) => <Tag key={n} color="error">{n}</Tag>) : "—",
+          },
+        ]
+      : []),
   ];
 
   return (

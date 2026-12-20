@@ -99,6 +99,8 @@ def search_all_reports_public(
     s = f"%{q}%"
     items = []
 
+    # In each join: a cancelled case keeps its published report row, and must
+    # come back as cancelled with no report.
     # --- Surgical ---
     surg_latest = (
         db.query(func.max(SurgicalReport.id))
@@ -111,6 +113,7 @@ def search_all_reports_public(
             SurgicalCase.id == SurgicalReport.case_id,
             SurgicalReport.id.in_(surg_latest),
             SurgicalReport.status == "published",
+            SurgicalCase.is_cancelled.isnot(True),
         ))
         .join(SurgicalCase.patient)
         .filter(or_(SurgicalCase.accession_no.ilike(s), SurgicalCase.hn.ilike(s), Patient.name.ilike(s)))
@@ -154,6 +157,7 @@ def search_all_reports_public(
             GyneCytologyCase.id == GyneCytoReport.case_id,
             GyneCytoReport.id.in_(gyne_latest),
             GyneCytoReport.status == "published",
+            GyneCytologyCase.is_cancelled.isnot(True),
         ))
         .join(GyneCytologyCase.patient)
         .filter(or_(GyneCytologyCase.accession_no.ilike(s), GyneCytologyCase.hn.ilike(s), Patient.name.ilike(s)))
@@ -195,6 +199,7 @@ def search_all_reports_public(
             NongyneCytologyCase.id == NongyneCytoReport.case_id,
             NongyneCytoReport.id.in_(ng_latest),
             NongyneCytoReport.status == "published",
+            NongyneCytologyCase.is_cancelled.isnot(True),
         ))
         .join(NongyneCytologyCase.patient)
         .filter(or_(NongyneCytologyCase.accession_no.ilike(s), NongyneCytologyCase.hn.ilike(s), Patient.name.ilike(s)))
@@ -311,8 +316,10 @@ def get_hospital_unread_count(
         return {"unread": 0}
     count = (
         db.query(func.count(SurgicalReport.id))
+        .outerjoin(SurgicalCase, SurgicalReport.case_id == SurgicalCase.id)
         .filter(
             SurgicalReport.status == "published",
+            SurgicalCase.is_cancelled.isnot(True),
             SurgicalReport.is_read.is_(False),
             *([SurgicalReport.hospital_id.in_(allowed_hospital_ids)] if allowed_hospital_ids is not None else []),
         )

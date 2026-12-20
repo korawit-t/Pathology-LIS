@@ -291,7 +291,8 @@ def read_all_reports(
     """
     ดึงรายงานทั้งหมดของทุกเคส (หน้า All List)
     """
-    if sees_only_released_results(current_user):
+    released_only = sees_only_released_results(current_user)
+    if released_only:
         status = "published"  # the print queue's own filter; nothing else is theirs to see
     return get_all_reports_paginated(
         db,
@@ -301,6 +302,7 @@ def read_all_reports(
         status_filter=status,
         is_print=is_print,
         unprinted_first=unprinted_first,
+        exclude_cancelled_cases=released_only,
     )
 
 
@@ -442,8 +444,10 @@ def get_latest_finalized_report_pdf(
     if not report:
         raise HTTPException(status_code=404, detail="No published report found for this case")
     assert_hospital_scoped_access(current_user, report.hospital_id)
+    assert_report_released(current_user, report)
 
     report_data = {c.name: getattr(report, c.name) for c in report.__table__.columns}
+    report_data["is_cancelled"] = bool(report.case and report.case.is_cancelled)
     attach_report_images(db, report, report_data)
 
     report_data["preview_date"] = local_now().strftime("%d/%m/%Y %H:%M")
@@ -480,10 +484,11 @@ def get_historical_report_pdf(
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
     assert_hospital_scoped_access(current_user, report.hospital_id)
-    assert_report_released(current_user, report.status)
+    assert_report_released(current_user, report)
 
     # 2. แปลงเป็น Dictionary + รูปของฉบับนี้ (จาก images_snapshot ไม่ใช่รูปสดของเคส)
     report_data = {c.name: getattr(report, c.name) for c in report.__table__.columns}
+    report_data["is_cancelled"] = bool(report.case and report.case.is_cancelled)
     attach_report_images(db, report, report_data)
 
     if with_barcode:
@@ -553,7 +558,7 @@ def read_report_by_id(report_id: int, db: Session = Depends(get_db), current_use
             status_code=status.HTTP_404_NOT_FOUND, detail="Report not found"
         )
     assert_hospital_scoped_access(current_user, report.hospital_id)
-    assert_report_released(current_user, report.status)
+    assert_report_released(current_user, report)
     return report
 
 

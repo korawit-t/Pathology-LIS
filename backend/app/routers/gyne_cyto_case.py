@@ -523,6 +523,11 @@ def get_outlab_test_result(
     user_roles = current_user.roles if isinstance(current_user.roles, list) else []
     if CLINICIAN_FACING_ROLES.intersection(user_roles) and not case.outlab_result_approved_at:
         raise HTTPException(status_code=403, detail="This result is awaiting pathologist sign-off.")
+    if CLINICIAN_FACING_ROLES.intersection(user_roles) and case.is_cancelled:
+        raise HTTPException(
+            status_code=403,
+            detail="This case was cancelled, so its result is no longer valid. Please contact the laboratory.",
+        )
     if not resolve_stored_file(case.out_lab_result_pdf_path):
         raise HTTPException(status_code=404, detail="Result file not found on server.")
     # Same lab-header + patient/accession cover sheet as the Surgical

@@ -13,6 +13,7 @@ from app.models import SurgicalSpecimen, SurgicalCase
 from app.models.surgical_report import SurgicalReport, ReportSigner, ReportStatus
 from app.models.user import User
 
+from app.services.audit_service import log_gross_text_edits
 from app.utils.time import local_now
 from app.utils.consult_lock import assert_consult_not_locked
 from fastapi import HTTPException
@@ -287,6 +288,7 @@ def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_
             surgical_case.consult_report_out_at = data.consult_report_out_at
 
         if data.gross_descriptions:
+            log_gross_text_edits(db, data.case_id, data.gross_descriptions)
             for spec_id, gross_text in data.gross_descriptions.items():
                 db.query(SurgicalSpecimen).filter(
                     SurgicalSpecimen.id == int(spec_id)

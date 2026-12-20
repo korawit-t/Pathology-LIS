@@ -194,6 +194,7 @@ const AuditLogPage: React.FC = () => {
                         fontSize: 11,
                         maxHeight: 200,
                         overflow: "auto",
+                        whiteSpace: "pre-wrap", // report text is one long line
                         marginTop: 4,
                       }}
                     >
@@ -212,6 +213,7 @@ const AuditLogPage: React.FC = () => {
                         fontSize: 11,
                         maxHeight: 200,
                         overflow: "auto",
+                        whiteSpace: "pre-wrap", // report text is one long line
                         marginTop: 4,
                       }}
                     >

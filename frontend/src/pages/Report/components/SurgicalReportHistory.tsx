@@ -150,7 +150,7 @@ const SurgicalReportHistory = forwardRef<ReportHistoryHandle, Props>(({ hospital
       key: "status",
       width: 110,
       render: (s: string) => (
-        <Tag color={s?.toLowerCase() === "published" ? "green" : "orange"}>{s?.toUpperCase() || "-"}</Tag>
+        <Tag color={s?.toLowerCase() === "published" ? "green" : s?.toLowerCase() === "cancelled" ? "red" : "orange"}>{s?.toUpperCase() || "-"}</Tag>
       ),
     },
     {
@@ -160,6 +160,7 @@ const SurgicalReportHistory = forwardRef<ReportHistoryHandle, Props>(({ hospital
       fixed: "right" as const,
       render: (_: unknown, r: ArchiveItem) => {
         const canView = r.source === "legacy" || r.status?.toLowerCase() === "published";
+        if (r.status?.toLowerCase() === "cancelled") return <Text type="secondary">-</Text>;
         if (!canView) return <Text type="secondary" style={{ fontSize: 12 }}>In Progress</Text>;
         return (
           <Button

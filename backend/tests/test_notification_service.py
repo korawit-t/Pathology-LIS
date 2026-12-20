@@ -202,11 +202,12 @@ class TestBroadcastToChannels:
         with patch.object(notification_service, "send_real_notification", new=AsyncMock(
             side_effect=[None, RuntimeError("boom"), None],
         )) as mock_send:
-            asyncio.run(notification_service.broadcast_to_channels(
+            failed = asyncio.run(notification_service.broadcast_to_channels(
                 [ch_ok, ch_fails, ch_after], "template {hn}", {"hn": "HN-1"},
             ))
 
         assert mock_send.call_count == 3  # the RuntimeError from the 2nd channel didn't stop the 3rd
+        assert failed == [ch_fails]
 
 
 class TestNotifySignedOut:

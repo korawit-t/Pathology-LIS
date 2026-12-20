@@ -526,6 +526,7 @@ def get_outlab_test_result_with_cover(db: Session, case_id: int) -> bytes | None
         "collect_at": case.collect_at,
         "registered_at": case.registered_at,
         "reported_at": case.report_at,
+        "is_cancelled": bool(case.is_cancelled),
         "consult_pdf_thumbnail_snapshot": json.dumps(thumbnails),
         "consult_pdf_approved_by_snapshot": approver_name,
         "consult_pdf_approved_at_snapshot": case.outlab_result_approved_at,
