@@ -62,8 +62,58 @@ class TestCreate:
 
         assert r.status_code == 201
         assert r.json()["notified_channel_names"] == [f"{channel.name} (LINE)"]
+        assert r.json()["failed_channel_names"] is None
         mock_broadcast.assert_called_once()
 
+    def test_channel_the_message_did_not_reach_is_not_recorded_as_notified(self, db, pathologist_client, admin_user):
+        """Every channel picked used to be saved as notified before the send,
+        so a refused message read as a delivered critical alert."""
+        registrar, _ = admin_user
+        case, _ = make_signable_case(db, registrar_id=registrar.id)
+        reached, refused = (
+            create_channel(db, NotificationChannelCreate(platform="line", name=name, credentials={"token": "x"}))
+            for name in ("Ward", "Doctors")
+        )
+
+        async def send(platform, credentials, data):
+            if credentials["token"] == "bad":
+                raise RuntimeError("Line API error 401")
+
+        refused.credentials = {"token": "bad"}
+        db.commit()
+        with patch("app.services.notification_service.send_real_notification", new=send):
+            r = pathologist_client.post(
+                "/critical-notification-logs",
+                json=_log_payload(case.id, channel_ids=[reached.id, refused.id]),
+            )
+
+        assert r.status_code == 201, r.text
+        assert r.json()["notified_channel_names"] == ["Ward (LINE)"]
+        assert r.json()["failed_channel_names"] == ["Doctors (LINE)"]
+        # and it is still on the record the next time the case is opened
+        (saved,) = pathologist_client.get(f"/critical-notification-logs/case/{case.id}/SURGICAL").json()["items"]
+        assert saved["failed_channel_names"] == ["Doctors (LINE)"]
+
+    def test_channel_turned_off_or_deleted_since_is_reported_as_not_sent(self, db, pathologist_client, admin_user):
+        registrar, _ = admin_user
+        case, _ = make_signable_case(db, registrar_id=registrar.id)
+        channel = create_channel(
+            db, NotificationChannelCreate(platform="slack", name="Off", credentials={"token": "x"})
+        )
+        channel.is_active = False
+        db.commit()
+
+        with patch(
+            "app.routers.critical_notification_log.broadcast_to_channels", new_callable=AsyncMock
+        ) as mock_broadcast:
+            r = pathologist_client.post(
+                "/critical-notification-logs", json=_log_payload(case.id, channel_ids=[channel.id, 99999999])
+            )
+
+        assert r.status_code == 201, r.text
+        mock_broadcast.assert_not_called()
+        assert r.json()["notified_channel_names"] is None
+        assert r.json()["failed_channel_names"] == ["Off (SLACK)", "Channel #99999999"]
 
     def test_type_other_uses_the_other_notification_rule_template(self, db, pathologist_client, admin_user):
         """Type Other used to have no rule, so it always went out on the

@@ -287,6 +287,9 @@ const ResultPage: React.FC = () => {
       width: 140,
       render: (_: unknown, r: SearchRow) => {
         const s = r.status?.toLowerCase();
+        if (s === "cancelled") {
+          return <Tag color="red">ยกเลิก</Tag>;
+        }
         if (isOutlabOnly(r)) {
           return <Tag color="cyan">ผล Out-lab</Tag>;
         }
@@ -327,6 +330,8 @@ const ResultPage: React.FC = () => {
           r.status?.toLowerCase() === "published" ||
           isOutlabOnly(r) ||
           (r._type === "molecular" && r.status?.toLowerCase() === "reported");
+        if (r.status?.toLowerCase() === "cancelled")
+          return <Text type="secondary">-</Text>;
         if (!canView)
           return (
             <Text type="secondary" style={{ fontSize: 12 }}>

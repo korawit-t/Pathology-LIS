@@ -164,8 +164,11 @@ def get_reports_by_case(db: Session, case_id: int):
     )
 
 
-def get_all_reports(db: Session, skip: int = 0, limit: int = 20, search: str = None, status: str = None, is_print: bool = None, unprinted_first: bool = False):
+def get_all_reports(db: Session, skip: int = 0, limit: int = 20, search: str = None, status: str = None, is_print: bool = None, unprinted_first: bool = False, exclude_cancelled_cases: bool = False):
     query = db.query(GyneCytoReport).join(GyneCytologyCase)
+
+    if exclude_cancelled_cases:
+        query = query.filter(GyneCytologyCase.is_cancelled.isnot(True))
 
     if status:
         query = query.filter(GyneCytoReport.status == status)
@@ -834,6 +837,7 @@ def prepare_gyne_report_pdf_data(db: Session, case_id: int, is_preview: bool = F
 
     # Add case registered_at (report.created_at is report creation time, not registration)
     db_case = db.query(GyneCytologyCase).filter(GyneCytologyCase.id == case_id).first()
+    data["is_cancelled"] = bool(db_case and db_case.is_cancelled)
     data["registered_at"] = db_case.registered_at if db_case else None
     data["collect_at"] = db_case.collect_at if db_case else None
     data["specimen_type"] = db_case.specimen_type if db_case else None
@@ -975,6 +979,10 @@ def get_gyne_report_pdf(
 
     `barcode` carries the footer barcode fields when the caller wants one; the
     template omits the footer entirely when they are absent.
+
+    `is_preview` builds the page from the case's live data. A stored report
+    that isn't published (awaiting QC review, sent back) is printed from its
+    own snapshot and carries the PREVIEW mark as well.
     """
     report_data = prepare_gyne_report_pdf_data(db, case_id, is_preview=is_preview, report_id=report_id)
     if not report_data:
@@ -988,7 +996,7 @@ def get_gyne_report_pdf(
     pdf_blob = pdf_service.generate_pdf_blob(
         report_data,
         template_name=active_template,
-        is_preview=is_preview
+        is_preview=is_preview or report_data.get("status") != GyneReportStatus.PUBLISHED,
     )
     from app.services.consult_cover import prepend_consult_covers
 

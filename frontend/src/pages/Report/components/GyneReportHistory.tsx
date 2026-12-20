@@ -167,7 +167,7 @@ const GyneReportHistory = forwardRef<ReportHistoryHandle, Props>(({ hospital_id 
       width: 110,
       render: (s: string, r: ArchiveItem) => {
         if (isOutlabOnly(r)) return <Tag color="cyan">OUT-LAB RESULT</Tag>;
-        return <Tag color={s?.toLowerCase() === "published" ? "green" : "orange"}>{s?.toUpperCase() || "-"}</Tag>;
+        return <Tag color={s?.toLowerCase() === "published" ? "green" : s?.toLowerCase() === "cancelled" ? "red" : "orange"}>{s?.toUpperCase() || "-"}</Tag>;
       },
     },
     {
@@ -177,6 +177,7 @@ const GyneReportHistory = forwardRef<ReportHistoryHandle, Props>(({ hospital_id 
       fixed: "right" as const,
       render: (_: unknown, r: ArchiveItem) => {
         const canView = r.source === "legacy" || r.status?.toLowerCase() === "published" || isOutlabOnly(r);
+        if (r.status?.toLowerCase() === "cancelled") return <Text type="secondary">-</Text>;
         if (!canView) return <Text type="secondary" style={{ fontSize: 12 }}>In Progress</Text>;
         return (
           <Button

@@ -184,16 +184,26 @@ def sees_only_released_results(current_user: User) -> bool:
     return bool(CLINICIAN_FACING_ROLES.intersection(roles))
 
 
-def assert_report_released(current_user: User, report_status) -> None:
-    """Refuse an unpublished surgical/gyne/non-gyne report to an account that
-    only sees signed-out results.
+def assert_report_released(current_user: User, report) -> None:
+    """Refuse an unpublished surgical/gyne/non-gyne report, or one whose case
+    was cancelled, to an account that only sees signed-out results.
 
     The report PDF routes are open to the referring side and were scoped to
     its hospitals, but not to *when*: a draft, a report awaiting approval or a
     cancelled one rendered as readily as a published one. The portal only
     offers the button on published rows, which is a client-side check.
+
+    Cancelling a case (wrong patient, wrong HN) leaves its report rows as they
+    were, "published" included, so the case is asked as well.
     """
-    if report_status != "published" and sees_only_released_results(current_user):
+    if not sees_only_released_results(current_user):
+        return
+    if report.case is not None and report.case.is_cancelled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This case was cancelled, so its report is no longer valid. Please contact the laboratory.",
+        )
+    if report.status != "published":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This report is awaiting pathologist sign-off.",

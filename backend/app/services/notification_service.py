@@ -440,8 +440,13 @@ def notify_signed_out(db, data: Dict[str, Any]) -> None:
     )
 
 
-async def broadcast_to_channels(channels, template: str, data: Dict[str, Any]) -> None:
-    """Send a notification to a list of channels using a template and data dict."""
+async def broadcast_to_channels(channels, template: str, data: Dict[str, Any]) -> list:
+    """Send a notification to a list of channels using a template and data dict.
+
+    Returns the channels it did not go out on. One failing never stops the
+    rest, nor the caller, so the caller has to say who was not reached.
+    """
+    failed = []
     for ch in channels:
         try:
             await send_real_notification(
@@ -450,7 +455,11 @@ async def broadcast_to_channels(channels, template: str, data: Dict[str, Any]) -
                 data=data,
             )
         except Exception:
-            pass  # ไม่ block การบันทึก
+            # Server-side log only: the text of a Slack error can carry the
+            # webhook URL, which is the channel's secret.
+            logger.error("Notification send failed for channel %s (%s)", ch.name, ch.platform, exc_info=True)
+            failed.append(ch)
+    return failed
 
 
 async def send_real_notification(

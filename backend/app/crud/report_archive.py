@@ -56,8 +56,21 @@ def _report_filter(published_only: bool) -> str:
     unreviewed Pap call, a malignancy flag still awaiting approval and the id
     of a draft its PDF route would then render, and hid a published v1 while
     a revision was in progress. A constant fragment, not user input.
+
+    A cancelled case keeps its report rows, so the referring side gets no
+    report for it at all (`c` is the case in every query below): the row says
+    "cancelled" and carries no result and no report id.
     """
-    return "status = 'published'" if published_only else "status <> 'cancelled'"
+    if published_only:
+        return "status = 'published' AND c.is_cancelled IS NOT TRUE"
+    return "status <> 'cancelled'"
+
+
+# A cancelled case reads as cancelled whatever its report row still says.
+_CASE_REPORT_STATUS = (
+    "CASE WHEN c.is_cancelled THEN 'cancelled'"
+    " ELSE COALESCE(sr.status::text, 'in_progress') END"
+)
 
 
 def get_surgical_archive(
@@ -115,7 +128,7 @@ def get_surgical_archive(
                 d.name AS department_name,
                 c.clinician_name,
                 COALESCE(sr.pathologist_name, '') AS pathologist_name,
-                COALESCE(sr.status::text, 'in_progress') AS status,
+                {_CASE_REPORT_STATUS} AS status,
                 COALESCE(sr.published_at, sr.reported_at, c.registered_at) AS date,
                 c.registered_at AS registered_date,
                 COALESCE(
@@ -208,7 +221,7 @@ def get_gyne_archive(
                 d.name AS department_name,
                 c.clinician_name,
                 COALESCE(sr.pathologist_name, '') AS pathologist_name,
-                COALESCE(sr.status::text, 'in_progress') AS status,
+                {_CASE_REPORT_STATUS} AS status,
                 COALESCE(sr.published_at, sr.reported_at, c.registered_at) AS date,
                 c.registered_at AS registered_date,
                 sr.adequacy_text,
@@ -216,7 +229,7 @@ def get_gyne_archive(
                 sr.interpretation,
                 c.specimen_type AS specimen,
                 c.id AS case_id,
-                (c.is_out_lab AND c.out_lab_result_pdf_path IS NOT NULL AND c.outlab_result_approved_at IS NOT NULL) AS has_outlab_result
+                (c.is_out_lab AND c.is_cancelled IS NOT TRUE AND c.out_lab_result_pdf_path IS NOT NULL AND c.outlab_result_approved_at IS NOT NULL) AS has_outlab_result
             FROM gyne_cytology_cases c
             JOIN patients p ON c.patient_id = p.id
             LEFT JOIN titles ti ON p.title_id = ti.id
@@ -308,7 +321,7 @@ def get_nongyne_archive(
                 d.name AS department_name,
                 c.clinician_name,
                 COALESCE(sr.pathologist_name, '') AS pathologist_name,
-                COALESCE(sr.status::text, 'in_progress') AS status,
+                {_CASE_REPORT_STATUS} AS status,
                 COALESCE(sr.published_at, sr.reported_at, c.registered_at) AS date,
                 c.registered_at AS registered_date,
                 sr.has_malignancy,  -- NULL (shown as -) until a report exists, not Negative

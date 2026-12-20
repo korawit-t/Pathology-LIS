@@ -23,6 +23,8 @@ export interface CriticalNotificationRecord {
   recipient_role?: string;
   note?: string;
   notified_channel_names?: string[] | null;
+  /** Channels picked that the message did not go out on. */
+  failed_channel_names?: string[] | null;
   notified_by?: { id: number; full_name?: string; username: string } | null;
   created_at: string;
 }

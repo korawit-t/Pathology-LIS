@@ -85,6 +85,7 @@ def get_surgical_report_pdf(db: Session, report: SurgicalReport) -> bytes:
     pairing, used by both the report-download router and the HIS export
     worker so the two never drift apart."""
     report_data = {c.name: getattr(report, c.name) for c in report.__table__.columns}
+    report_data["is_cancelled"] = bool(report.case and report.case.is_cancelled)
     attach_report_images(db, report, report_data)
     resolve_report_logo(report_data, db)
 
@@ -233,10 +234,16 @@ def get_all_reports_paginated(
     hospital_id: int = None,
     is_print: bool = None,
     unprinted_first: bool = False,
+    exclude_cancelled_cases: bool = False,
 ):
     query = db.query(SurgicalReport).options(
         joinedload(SurgicalReport.microscopic_images)
     )
+
+    if exclude_cancelled_cases:
+        query = query.outerjoin(SurgicalCase, SurgicalReport.case_id == SurgicalCase.id).filter(
+            SurgicalCase.is_cancelled.isnot(True)
+        )
 
     if status_filter:
         query = query.filter(SurgicalReport.status == status_filter)
@@ -282,7 +289,10 @@ def get_reports_paginated(
 ):
     query = db.query(SurgicalReport).filter(SurgicalReport.case_id == case_id)
     if published_only:
-        query = query.filter(SurgicalReport.status == ReportStatus.PUBLISHED.value)
+        query = query.join(SurgicalReport.case).filter(
+            SurgicalReport.status == ReportStatus.PUBLISHED.value,
+            SurgicalCase.is_cancelled.isnot(True),
+        )
 
     if search:
         if search.startswith("status:"):
