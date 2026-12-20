@@ -26,54 +26,54 @@ class TestAuth:
 
 
 class TestBatchStorageAndDispose:
-    def test_create_batch_store_and_dispose(self, db, pathologist_client, admin_user, pathologist_user):
+    def test_create_batch_store_and_dispose(self, db, staff_client, admin_user, staff_user):
         registrar, _ = admin_user
-        pathologist, _ = pathologist_user
+        histo, _ = staff_user
         case, specimen = make_signable_case(db, registrar_id=registrar.id)
         case.report_at = local_now()  # a block or slide waits for the report
         block = make_block(db, specimen.id)
         test = make_anatomical_pathology_test(db)
         stain = make_block_stain(db, block.id, test_id=test.id, status="stained")
 
-        created = pathologist_client.post(
+        created = staff_client.post(
             "/slide-storage/batch",
-            json={"user_id": pathologist.id, "items": [{"stain_id": stain.id}]},
+            json={"user_id": histo.id, "items": [{"stain_id": stain.id}]},
         )
         assert created.status_code == 200
         run = created.json()
         assert len(run["details"]) == 1
 
-        detail = pathologist_client.get(f"/slide-storage/runs/{run['id']}")
+        detail = staff_client.get(f"/slide-storage/runs/{run['id']}")
         assert detail.status_code == 200
 
-        disposed = pathologist_client.post("/slide-storage/dispose-runs", json={"run_ids": [run["id"]]})
+        disposed = staff_client.post("/slide-storage/dispose-runs", json={"run_ids": [run["id"]]})
         assert disposed.status_code == 200
         assert disposed.json()[0]["discard_status"] is True
 
-    def test_read_run_missing_returns_404(self, pathologist_client):
-        assert pathologist_client.get("/slide-storage/runs/999999").status_code == 404
+    def test_read_run_missing_returns_404(self, staff_client):
+        assert staff_client.get("/slide-storage/runs/999999").status_code == 404
 
-    def test_search_by_accession(self, db, pathologist_client, admin_user, pathologist_user):
+    def test_search_by_accession(self, db, staff_client, admin_user, staff_user):
         registrar, _ = admin_user
-        pathologist, _ = pathologist_user
+        histo, _ = staff_user
         case, specimen = make_signable_case(db, registrar_id=registrar.id)
         block = make_block(db, specimen.id)
         test = make_anatomical_pathology_test(db)
         stain = make_block_stain(db, block.id, test_id=test.id, status="stained")
-        pathologist_client.post(
-            "/slide-storage/batch", json={"user_id": pathologist.id, "items": [{"stain_id": stain.id}]}
+        staff_client.post(
+            "/slide-storage/batch", json={"user_id": histo.id, "items": [{"stain_id": stain.id}]}
         )
 
-        r = pathologist_client.get("/slide-storage/search", params={"accession_no": case.accession_no})
+        r = staff_client.get("/slide-storage/search", params={"accession_no": case.accession_no})
 
         assert r.status_code == 200
         assert len(r.json()) >= 1
 
-    def test_pending_tree_reachable(self, pathologist_client):
-        assert pathologist_client.get("/slide-storage/pending-tree").status_code == 200
+    def test_pending_tree_reachable(self, staff_client):
+        assert staff_client.get("/slide-storage/pending-tree").status_code == 200
 
-    def test_delete_run_missing_returns_404(self, pathologist_client):
-        assert pathologist_client.delete("/slide-storage/runs/999999").status_code == 404
+    def test_delete_run_missing_returns_404(self, staff_client):
+        assert staff_client.delete("/slide-storage/runs/999999").status_code == 404
 
 
 class TestEditStoredBatch:

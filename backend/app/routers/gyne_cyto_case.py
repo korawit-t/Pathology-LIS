@@ -2,6 +2,7 @@ import os
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, status, Query, UploadFile, File, Form, Response
 from app.utils import storage_paths
+from app.utils.case_lock import assert_request_file_deletable
 from app.utils.file_handler import validate_and_sanitize
 from app.utils.storage_paths import resolve_stored_file
 from fastapi.responses import FileResponse
@@ -442,6 +443,7 @@ def delete_request_file(
         raise HTTPException(status_code=404, detail="File not found")
     case = db.query(GyneCytologyCase).filter(GyneCytologyCase.id == req_file.case_id).first()
     assert_hospital_scoped_access(current_user, case.hospital_id if case else None)
+    assert_request_file_deletable(db, case)
     stored_file = resolve_stored_file(req_file.file_path)
     if stored_file:
         os.remove(stored_file)
@@ -523,6 +525,11 @@ def get_outlab_test_result(
     user_roles = current_user.roles if isinstance(current_user.roles, list) else []
     if CLINICIAN_FACING_ROLES.intersection(user_roles) and not case.outlab_result_approved_at:
         raise HTTPException(status_code=403, detail="This result is awaiting pathologist sign-off.")
+    if CLINICIAN_FACING_ROLES.intersection(user_roles) and case.is_cancelled:
+        raise HTTPException(
+            status_code=403,
+            detail="This case was cancelled, so its result is no longer valid. Please contact the laboratory.",
+        )
     if not resolve_stored_file(case.out_lab_result_pdf_path):
         raise HTTPException(status_code=404, detail="Result file not found on server.")
     # Same lab-header + patient/accession cover sheet as the Surgical

@@ -6,6 +6,7 @@ import dayjs from "dayjs";
 import type { Dayjs } from "dayjs";
 import SurgicalReportService from "../../services/surgicalReportService";
 import type { OutlabStainWorkloadRow, OutlabConsultWorkloadRow, OutlabStats } from "../../types/surgicalReport";
+import { downloadCsv } from "../../utils/exportCsv";
 import logger from "../../utils/logger";
 
 const { RangePicker } = DatePicker;
@@ -14,19 +15,6 @@ const DEFAULT_RANGE: [Dayjs, Dayjs] = [dayjs().startOf("month"), dayjs()];
 const nameRender = (v: string) => (
   <span><UserOutlined style={{ marginRight: 6, color: "#595959" }} />{v}</span>
 );
-
-function downloadCsv(filename: string, header: string[], rows: (string | number)[][]) {
-  const csv = [header, ...rows]
-    .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))
-    .join("\n");
-  const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 // ─── Outlab Stain tab ─────────────────────────────────────────────────────────
 const OutlabStainTable: React.FC<{
@@ -63,7 +51,8 @@ const OutlabStainTable: React.FC<{
   const exportCsv = () => {
     const s = dateRange[0]?.format("YYYY-MM-DD") ?? "";
     const e = dateRange[1]?.format("YYYY-MM-DD") ?? "";
-    downloadCsv(`outlab_stain_${s}_${e}.csv`, ["#", "Staff", "Runs", "Slides"], [
+    downloadCsv(`outlab_stain_${s}_${e}.csv`, [
+      ["#", "Staff", "Runs", "Slides"],
       ...rows.map((r, i) => [i + 1, r.full_name, r.run_count, r.slide_count]),
       ["", "รวม", totalRuns, totalSlides],
     ]);
@@ -134,7 +123,8 @@ const OutlabConsultTable: React.FC<{
   const exportCsv = () => {
     const s = dateRange[0]?.format("YYYY-MM-DD") ?? "";
     const e = dateRange[1]?.format("YYYY-MM-DD") ?? "";
-    downloadCsv(`outlab_consult_${s}_${e}.csv`, ["#", "Staff", "Runs", "Cases"], [
+    downloadCsv(`outlab_consult_${s}_${e}.csv`, [
+      ["#", "Staff", "Runs", "Cases"],
       ...rows.map((r, i) => [i + 1, r.full_name, r.run_count, r.case_count]),
       ["", "รวม", totalRuns, totalCases],
     ]);

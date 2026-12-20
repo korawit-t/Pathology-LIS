@@ -86,6 +86,7 @@ def cover_header_for_case(db: Session, case_type: str, case_id: int) -> dict:
         "collect_at": case.collect_at,
         "registered_at": case.registered_at,
         "reported_at": case.report_at,
+        "is_cancelled": bool(case.is_cancelled),
     }
 
 

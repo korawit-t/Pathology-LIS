@@ -179,9 +179,14 @@ const CriticalNotificationLogPage: React.FC = () => {
       title: "Notified Channel",
       dataIndex: "notified_channel_names",
       width: 160,
-      render: (v: string[] | null) =>
-        v?.length
-          ? <Space size={2} wrap>{v.map((n) => <Tag key={n} style={{ fontSize: 11, margin: 0 }}>{n}</Tag>)}</Space>
+      render: (v: string[] | null, row: CriticalNotificationRecord) =>
+        v?.length || row.failed_channel_names?.length
+          ? <Space size={2} wrap>
+              {v?.map((n) => <Tag key={n} style={{ fontSize: 11, margin: 0 }}>{n}</Tag>)}
+              {row.failed_channel_names?.map((n) => (
+                <Tag key={`failed-${n}`} color="error" style={{ fontSize: 11, margin: 0 }}>Not sent: {n}</Tag>
+              ))}
+            </Space>
           : <Typography.Text type="secondary" style={{ fontSize: 12 }}>—</Typography.Text>,
     },
     {

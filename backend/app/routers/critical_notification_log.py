@@ -142,6 +142,10 @@ def _augment_template(template: str, **present: bool) -> str:
     return template
 
 
+def _channel_label(ch: NotificationChannel) -> str:
+    return f"{ch.name} ({ch.platform.upper()})"
+
+
 @router.get("", response_model=CriticalNotificationLogList)
 def list_all(
     case_type: Optional[str] = None,
@@ -170,15 +174,16 @@ async def create(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    channel_names = []
+    sent_names, failed_names = [], []
     if obj_in.channel_ids:
-        channels = (
-            db.query(NotificationChannel)
-            .filter(NotificationChannel.id.in_(obj_in.channel_ids), NotificationChannel.is_active == True)
-            .all()
-        )
+        picked = db.query(NotificationChannel).filter(NotificationChannel.id.in_(obj_in.channel_ids)).all()
+        channels = [ch for ch in picked if ch.is_active]
+        # Turned off or deleted since the form was opened: nothing is sent there,
+        # and whoever picked it has to know.
+        failed_names = [_channel_label(ch) for ch in picked if not ch.is_active]
+        known = {ch.id for ch in picked}
+        failed_names += [f"Channel #{cid}" for cid in dict.fromkeys(obj_in.channel_ids) if cid not in known]
         if channels:
-            channel_names = [f"{ch.name} ({ch.platform.upper()})" for ch in channels]
             event_key = _TYPE_TO_EVENT.get(obj_in.notification_type)
             rule = crud_rule.get_rule_by_event(db, event_key) if event_key else None
             template = rule.message_template if (rule and rule.message_template) else _DEFAULT_BROADCAST_TEMPLATE
@@ -211,13 +216,16 @@ async def create(
                 # dangling "ชิ้นเนื้อ:" with nothing after it
                 "specimen": specimen or "-",
             }
-            await broadcast_to_channels(channels=channels, template=template, data=data)
+            failed = [ch.id for ch in await broadcast_to_channels(channels=channels, template=template, data=data)]
+            sent_names = [_channel_label(ch) for ch in channels if ch.id not in failed]
+            failed_names = [_channel_label(ch) for ch in channels if ch.id in failed] + failed_names
 
     record = crud.create(
         db,
         obj_in=obj_in,
         notified_by_id=current_user.id,
-        notified_channel_names=channel_names or None,
+        notified_channel_names=sent_names or None,
+        failed_channel_names=failed_names or None,
     )
     return record
 

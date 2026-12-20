@@ -96,7 +96,8 @@ def read_all_reports(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if sees_only_released_results(current_user):
+    released_only = sees_only_released_results(current_user)
+    if released_only:
         status = "published"  # the print queue's own filter; nothing else is theirs to see
     return get_all_reports(
         db,
@@ -106,6 +107,7 @@ def read_all_reports(
         status=status,
         is_print=is_print,
         unprinted_first=unprinted_first,
+        exclude_cancelled_cases=released_only,
     )
 
 
@@ -176,7 +178,7 @@ def read_report_history(case_id: int, db: Session = Depends(get_db), current_use
 
     reports = get_reports_by_case(db, case_id=case_id)
     if sees_only_released_results(current_user):
-        reports = [r for r in reports if r.status == "published"]
+        reports = [r for r in reports if r.status == "published" and not case.is_cancelled]
     return reports
 
 
@@ -199,7 +201,7 @@ def read_report(report_id: int, db: Session = Depends(get_db), current_user: Use
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
     assert_hospital_scoped_access(current_user, report_hospital_id(report))
-    assert_report_released(current_user, report.status)
+    assert_report_released(current_user, report)
     return report
 
 
@@ -260,7 +262,7 @@ def get_report_pdf(
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
     assert_hospital_scoped_access(current_user, report_hospital_id(report))
-    assert_report_released(current_user, report.status)
+    assert_report_released(current_user, report)
 
     data = get_nongyne_snapshot_pdf_data(db, report)
 
@@ -300,7 +302,8 @@ def get_report_pdf(
     pdf_blob = pdf_service.generate_pdf_blob(
         data,
         template_name=f"reports/{get_system_settings(db).nongyne_report_template or 'nongyne_cyto_report_template.html'}",
-        is_preview=False,
+        # One still awaiting approval must not print like a released report.
+        is_preview=report.status != "published",
     )
     from app.services.consult_cover import prepend_consult_covers
 

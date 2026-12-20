@@ -141,6 +141,12 @@
         white-space: nowrap;
       }
 
+      /* Has to be seen on a printed page, unlike the faint PREVIEW. */
+      .watermark.cancelled {
+        font-size: 120px;
+        color: rgba(200, 0, 0, 0.25);
+      }
+
       .main-wrapper {
         width: 190mm;
         margin: 0 auto;
@@ -743,7 +749,9 @@
       </tbody>
     </table>
 
-    {% if is_preview %}
+    {% if is_cancelled %}
+    <div class="watermark cancelled">CANCELLED</div>
+    {% elif is_preview %}
     <div class="watermark">PREVIEW</div>
     {% endif %}
   </body>

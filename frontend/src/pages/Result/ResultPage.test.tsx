@@ -169,6 +169,15 @@ describe("ResultPage report access", () => {
     expect(screen.queryByText("ดูผล")).toBeNull();
   });
 
+  it("says a cancelled case is cancelled, and offers no PDF", async () => {
+    // "In Progress" here would have the ward waiting for a result that isn't coming.
+    await searchWith({ ...surgicalRow, status: "cancelled" });
+
+    expect(screen.getByText("ยกเลิก")).toBeInTheDocument();
+    expect(screen.queryByText("In Progress")).toBeNull();
+    expect(screen.queryByText("ดูผล")).toBeNull();
+  });
+
   it("always offers a legacy report, whatever status it carries", async () => {
     // เคสเก่าที่ import เข้ามาไม่มี workflow status ให้ยึด
     await searchWith({ ...surgicalRow, source: "legacy", status: "draft" });

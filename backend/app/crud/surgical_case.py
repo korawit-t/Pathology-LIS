@@ -465,6 +465,9 @@ def search_public_cases_with_latest_report(
                 SurgicalCase.id == SurgicalReport.case_id,
                 SurgicalReport.id.in_(latest_report_ids),
                 SurgicalReport.status == "published",
+                # A cancelled case keeps its published report row; the case
+                # shows as cancelled, without the report.
+                SurgicalCase.is_cancelled.isnot(True),
             ),
         )
         .options(selectinload(SurgicalCase.specimens))
@@ -568,7 +571,12 @@ def list_hospital_cases(
             db.query(SurgicalCase)
             .options(selectinload(SurgicalCase.specimens))
             .join(SurgicalCase.patient)
-            .filter(SurgicalCase.id.notin_(published_case_ids))
+            .filter(
+                or_(
+                    SurgicalCase.id.notin_(published_case_ids),
+                    SurgicalCase.is_cancelled.is_(True),
+                )
+            )
         )
         if hospital_ids is not None:
             q = q.filter(SurgicalCase.hospital_id.in_(hospital_ids))
@@ -602,7 +610,13 @@ def list_hospital_cases(
         q = (
             db.query(SurgicalReport)
             .join(latest_subq, SurgicalReport.id == latest_subq.c.max_id)
-            .filter(SurgicalReport.status == "published")
+            # Outer: imported reports have no case. A cancelled case is listed
+            # by _live_query, as cancelled and without its report.
+            .outerjoin(SurgicalCase, SurgicalReport.case_id == SurgicalCase.id)
+            .filter(
+                SurgicalReport.status == "published",
+                SurgicalCase.is_cancelled.isnot(True),
+            )
         )
         if hospital_ids is not None:
             q = q.filter(report_in_hospitals(SurgicalReport, hospital_ids))

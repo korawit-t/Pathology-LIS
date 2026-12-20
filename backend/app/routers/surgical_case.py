@@ -5,6 +5,7 @@ from datetime import datetime, date, time
 from app.utils.report_hospital import report_in_hospitals
 from app.utils.time import local_now
 from app.utils import storage_paths
+from app.utils.case_lock import assert_request_file_deletable
 from app.utils.file_handler import validate_and_sanitize
 from app.utils.storage_paths import resolve_stored_file
 from app.crud.consult_pdf import save_consult_pdf, clear_consult_pdf, approve_consult_pdf
@@ -100,6 +101,8 @@ def search_all_reports_public(
     s = f"%{q}%"
     items = []
 
+    # In each join: a cancelled case keeps its published report row, and must
+    # come back as cancelled with no report.
     # --- Surgical ---
     surg_latest = (
         db.query(func.max(SurgicalReport.id))
@@ -112,6 +115,7 @@ def search_all_reports_public(
             SurgicalCase.id == SurgicalReport.case_id,
             SurgicalReport.id.in_(surg_latest),
             SurgicalReport.status == "published",
+            SurgicalCase.is_cancelled.isnot(True),
         ))
         .join(SurgicalCase.patient)
         .filter(or_(SurgicalCase.accession_no.ilike(s), SurgicalCase.hn.ilike(s), Patient.name.ilike(s)))
@@ -155,6 +159,7 @@ def search_all_reports_public(
             GyneCytologyCase.id == GyneCytoReport.case_id,
             GyneCytoReport.id.in_(gyne_latest),
             GyneCytoReport.status == "published",
+            GyneCytologyCase.is_cancelled.isnot(True),
         ))
         .join(GyneCytologyCase.patient)
         .filter(or_(GyneCytologyCase.accession_no.ilike(s), GyneCytologyCase.hn.ilike(s), Patient.name.ilike(s)))
@@ -196,6 +201,7 @@ def search_all_reports_public(
             NongyneCytologyCase.id == NongyneCytoReport.case_id,
             NongyneCytoReport.id.in_(ng_latest),
             NongyneCytoReport.status == "published",
+            NongyneCytologyCase.is_cancelled.isnot(True),
         ))
         .join(NongyneCytologyCase.patient)
         .filter(or_(NongyneCytologyCase.accession_no.ilike(s), NongyneCytologyCase.hn.ilike(s), Patient.name.ilike(s)))
@@ -312,8 +318,10 @@ def get_hospital_unread_count(
         return {"unread": 0}
     count = (
         db.query(func.count(SurgicalReport.id))
+        .outerjoin(SurgicalCase, SurgicalReport.case_id == SurgicalCase.id)
         .filter(
             SurgicalReport.status == "published",
+            SurgicalCase.is_cancelled.isnot(True),
             SurgicalReport.is_read.is_(False),
             *([report_in_hospitals(SurgicalReport, allowed_hospital_ids)] if allowed_hospital_ids is not None else []),
         )
@@ -760,6 +768,7 @@ def delete_request_file(
 
     case = db.query(SurgicalCase).filter(SurgicalCase.id == req_file.case_id).first()
     assert_hospital_scoped_access(current_user, case.hospital_id if case else None)
+    assert_request_file_deletable(db, case)
 
     # Delete physical file
     stored_file = resolve_stored_file(req_file.file_path)

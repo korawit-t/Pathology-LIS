@@ -4,7 +4,8 @@ from datetime import datetime, date
 from zoneinfo import ZoneInfo
 from app.utils.report_approval import APPROVE_ACTIONS, REJECT_ACTIONS, assert_awaiting_approval
 from app.utils.time import local_now
-from app.utils.signatures import reconcile_signatures
+from app.utils.release_guard import assert_not_cancelled
+from app.utils.signatures import NO_SIGNER_DETAIL, reconcile_signatures, signers_left_out
 from app.utils.storage_paths import find_for_report
 from app.utils.report_round_heading import round_heading_html
 from app.models.nongyne_cyto_report import NongyneCytoReport, NongyneReportStatus, NongyneReportType, NongyneReportSigner
@@ -104,6 +105,19 @@ def _resolve_signed_at(signer: dict, current_user_id: int | None):
     return signed_at
 
 
+def _signers_of_this_round(db: Session, case_id: int) -> List[dict]:
+    """The signer list saved on the round about to go out: the newest row of the
+    highest order, the one prepare_nongyne_report_data() prints. An addendum
+    leaves the original row current too, and its signers are not this round's."""
+    diag = (
+        db.query(NongyneDiagnosis)
+        .filter(NongyneDiagnosis.case_id == case_id)
+        .order_by(NongyneDiagnosis.diagnosis_order.desc(), NongyneDiagnosis.created_at.desc())
+        .first()
+    )
+    return (diag.signers or []) if diag else []
+
+
 def _verified_signers(
     db: Session, case_id: int, signers: List[dict] | None, current_user_id: int | None
 ) -> List[dict] | None:
@@ -128,16 +142,20 @@ def _verified_signers(
 
 
 def _reject_if_signatures_outstanding(
-    db: Session, signers: List[dict] | None, current_user_id: int | None
+    db: Session, case_id: int, signers: List[dict] | None, current_user_id: int | None
 ) -> None:
     """Block a release while 'Require All Signatures (Non-Gyne)' is on and a
-    listed signer still hasn't signed. Same 409 the approval-path gate in
-    process_nongyne_report_approval() raises."""
+    listed signer still hasn't signed — listed in the request or on the saved
+    diagnosis — or when nobody is listed at all. Same 409 the approval-path
+    gate in process_nongyne_report_approval() raises."""
     settings = db.query(SystemSetting).first()
     if not (settings and settings.require_all_non_gyne_sign):
         return
-    pending = [s for s in (signers or []) if not _resolve_signed_at(s, current_user_id)]
+    listed = [*(signers or []), *signers_left_out(signers, _signers_of_this_round(db, case_id))]
+    pending = [s for s in listed if not _resolve_signed_at(s, current_user_id)]
     if not pending:
+        if not signers:
+            raise HTTPException(status_code=409, detail=NO_SIGNER_DETAIL)
         return
     raise HTTPException(status_code=409, detail=_outstanding_detail(db, pending))
 
@@ -173,8 +191,11 @@ def get_reports_by_case(db: Session, case_id: int):
     )
 
 
-def get_all_reports(db: Session, skip: int = 0, limit: int = 20, search: str = None, status: str = None, is_print: bool = None, unprinted_first: bool = False):
+def get_all_reports(db: Session, skip: int = 0, limit: int = 20, search: str = None, status: str = None, is_print: bool = None, unprinted_first: bool = False, exclude_cancelled_cases: bool = False):
     query = db.query(NongyneCytoReport).join(NongyneCytologyCase)
+
+    if exclude_cancelled_cases:
+        query = query.filter(NongyneCytologyCase.is_cancelled.isnot(True))
 
     if status:
         query = query.filter(NongyneCytoReport.status == status)
@@ -364,6 +385,8 @@ def publish_nongyne_report(
     report_data = prepare_nongyne_report_data(db, case_id)
     if not report_data:
         raise HTTPException(status_code=404, detail="Case or Diagnosis not found")
+    db_case = db.query(NongyneCytologyCase).filter(NongyneCytologyCase.id == case_id).first()
+    assert_not_cancelled(db_case)
 
     # "Require All Signatures (Non-Gyne)" has to be enforced here, not only in
     # process_nongyne_report_approval() — that gate is unreachable whenever
@@ -373,7 +396,7 @@ def publish_nongyne_report(
     # /cosign endpoint, so a held report would have no way back out.
     # Judged on the signatures on record, not the ones the request claims.
     signers = _verified_signers(db, case_id, signers, current_user_id)
-    _reject_if_signatures_outstanding(db, signers, current_user_id)
+    _reject_if_signatures_outstanding(db, case_id, signers, current_user_id)
 
     # Nothing goes out while a consult is out of the lab or its result hasn't
     # been approved — the approver signs the printed cover.
@@ -654,6 +677,7 @@ def _enrich_report_data(data: dict, db: Session, case_id: int, images: list | No
 def get_nongyne_snapshot_pdf_data(db: Session, report: NongyneCytoReport) -> dict:
     """Build PDF data from a specific immutable report snapshot (ไม่ดึง live data)."""
     data = {c.name: getattr(report, c.name) for c in report.__table__.columns}
+    data["is_cancelled"] = bool(report.case and report.case.is_cancelled)
 
     if report.signers_snapshot:
         data["signers"] = report.signers_snapshot
@@ -694,7 +718,11 @@ def get_nongyne_report_pdf(db: Session, report: NongyneCytoReport) -> bytes:
     data = get_nongyne_snapshot_pdf_data(db, report)
     settings = get_system_settings(db)
     active_template = f"reports/{settings.nongyne_report_template or 'nongyne_cyto_report_template.html'}"
-    pdf_blob = pdf_service.generate_pdf_blob(data, template_name=active_template, is_preview=False)
+    pdf_blob = pdf_service.generate_pdf_blob(
+        data,
+        template_name=active_template,
+        is_preview=report.status != NongyneReportStatus.PUBLISHED,
+    )
     from app.services.consult_cover import prepend_consult_covers
 
     return prepend_consult_covers(db, pdf_blob, data, case_type="nongyne", case_id=report.case_id)
@@ -725,7 +753,14 @@ def process_nongyne_report_approval(
     now = local_now()
     assert_awaiting_approval(db_report, action)
 
+    db_case = (
+        db.query(NongyneCytologyCase).filter(NongyneCytologyCase.id == db_report.case_id).first()
+        if db_report.case_id is not None
+        else None
+    )
+
     if action in APPROVE_ACTIONS:
+        assert_not_cancelled(db_case)
         settings = db.query(SystemSetting).first()
         if settings and settings.require_all_non_gyne_sign:
             pending = (
@@ -784,7 +819,6 @@ def process_nongyne_report_approval(
         if db_report.case_id is not None:
             # The stains this sign-off carried reach the clinician now.
             nongyne_stain_crud.mark_case_stains_released(db, db_report.case_id, now)
-            db_case = db.query(NongyneCytologyCase).filter(NongyneCytologyCase.id == db_report.case_id).first()
             if db_case:
                 db_case.status = "published"
                 db_case.report_at = now
@@ -804,8 +838,9 @@ def process_nongyne_report_approval(
         if db_report.case_id is not None:
             # The sign-off didn't go out: its stains wait for the next one.
             nongyne_stain_crud.unmark_unreleased_stains(db, db_report.case_id)
-            db_case = db.query(NongyneCytologyCase).filter(NongyneCytologyCase.id == db_report.case_id).first()
-            if db_case:
+            # Sending a cancelled case's report back clears it from the queue
+            # and leaves the case cancelled.
+            if db_case and not db_case.is_cancelled:
                 db_case.status = "screened"
                 db_case.is_reported = False
     else:

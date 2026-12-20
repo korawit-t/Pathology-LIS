@@ -30,7 +30,7 @@ def read_pending_slides_tree(
 def create_slide_storage_batch(
     payload: schemas.SlideStorageRunCreateBatch,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(CAN_MANAGE_SLIDE_STORAGE),
 ):
     """
     บันทึกการจัดเก็บแบบทีละหลายแผ่น (Batch Storage)
@@ -120,7 +120,7 @@ def read_disposed_slide_runs(
 def dispose_slide_runs(
     payload: schemas.SlideStorageDisposeRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(CAN_MANAGE_SLIDE_STORAGE),
 ):
     return crud.dispose_slide_runs(db, run_ids=payload.run_ids, user_id=current_user.id)
 
@@ -150,13 +150,15 @@ def read_disposed_slide_details(
 def dispose_slides(
     payload: schemas.SlideDisposeRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(CAN_MANAGE_SLIDE_STORAGE),
 ):
     return crud.dispose_slide_details(db, detail_ids=payload.detail_ids, user_id=current_user.id)
 
 @router.delete("/runs/{run_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_slide_storage_run(
-    run_id: int, db: Session = Depends(get_db)
+    run_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(CAN_MANAGE_SLIDE_STORAGE),
 ):
     """
     ลบรอบการจัดเก็บสไลด์

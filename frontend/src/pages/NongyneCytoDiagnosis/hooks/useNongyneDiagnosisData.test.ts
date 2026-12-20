@@ -305,7 +305,11 @@ describe("useNongyneDiagnosisData", () => {
 
       expect(outcome).toEqual({ isCreate: true });
       expect(NongyneDiagnosisService.create).toHaveBeenCalledWith(
-        expect.objectContaining({ case_id: 400, diagnosis: "Malignant cells present." }),
+        expect.objectContaining({
+          case_id: 400,
+          diagnosis: "Malignant cells present.",
+          signers: values.signers,
+        }),
       );
     });
 
@@ -332,6 +336,10 @@ describe("useNongyneDiagnosisData", () => {
       expect(NongyneDiagnosisService.create).toHaveBeenCalledWith(
         expect.objectContaining({ case_id: 400, diagnosis_order: 2, entry_type: "Addendum" }),
       );
+      // The card still shows who signed the first round; the addendum has its own.
+      expect(
+        (NongyneDiagnosisService.create as ReturnType<typeof vi.fn>).mock.calls[0][0],
+      ).not.toHaveProperty("signers");
     });
   });
 

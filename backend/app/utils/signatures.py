@@ -47,3 +47,28 @@ def reconcile_signatures(
             signed_at = recorded.get(uid) if claimed else None
         reconciled.append({**s, "signed_at": signed_at})
     return reconciled
+
+
+NO_SIGNER_DETAIL = (
+    "Cannot publish — nobody is listed as a signer. Add the people signing this "
+    "report under Signatories and save it first."
+)
+
+
+def signers_left_out(
+    incoming: Iterable[dict] | None, on_record: Iterable[dict] | None
+) -> list[dict]:
+    """Signers the saved diagnosis lists, still unsigned, whom ``incoming`` omits.
+
+    The require-all gate used to look only at the list in the publish request,
+    so leaving an unsigned person out of it was enough to publish without them.
+    Taking someone off a report is still allowed, by saving the diagnosis
+    without them — the screens save it just before they publish — which leaves
+    an audit row saying who was removed and by whom.
+    """
+    listed = {s.get("user_id") for s in (incoming or [])}
+    return [
+        s
+        for s in (on_record or [])
+        if not s.get("signed_at") and s.get("user_id") not in listed
+    ]

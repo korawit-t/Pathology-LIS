@@ -42,12 +42,13 @@ def read_diagnoses_by_case(
 )
 def create_nongyne_diagnosis(
     payload: schemas.NongyneDiagnosisCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """
     สร้าง Diagnosis ใหม่ (Original) สำหรับ Case
     """
-    return crud.create_nongyne_diagnosis(db, obj_in=payload)
+    return crud.create_nongyne_diagnosis(db, obj_in=payload, actor_id=current_user.id)
 
 @router.put(
     "/{diag_id}",
@@ -142,7 +143,9 @@ def preview_report_pdf(
 @router.get("/{diag_id}/pdf", dependencies=[Depends(CAN_READ_NONGYNE_CYTO_REPORT), Depends(CAN_READ_UNRELEASED_WORK)])
 def get_historical_report_pdf(diag_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """
-    Generate PDF for an existing finalized/signed diagnosis.
+    Generate a PDF of one diagnosis entry. Always marked PREVIEW: this is the
+    working text, whose "signed" status is whatever the last save said; the
+    released document is the report (/nongyne-cyto-reports/{id}/pdf).
     """
     diag = crud.get_nongyne_diagnosis_by_id(db, diag_id)
     if not diag:
@@ -159,14 +162,13 @@ def get_historical_report_pdf(diag_id: int, db: Session = Depends(get_db), curre
     report_data["microscopic_summary"] = diag.microscopic_description
     report_data["comment_summary"] = diag.comment
     report_data["reported_at"] = diag.diagnosis_at
-    is_preview_mode = diag.status != "signed"
 
     from app.services.pdf_service import generate_pdf_blob
 
     pdf_blob = generate_pdf_blob(
         report_data, 
         template_name=f"reports/{get_system_settings(db).nongyne_report_template or 'nongyne_cyto_report_template.html'}", 
-        is_preview=is_preview_mode
+        is_preview=True,
     )
 
     return StreamingResponse(

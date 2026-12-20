@@ -73,6 +73,18 @@
         font-weight: 600;
         color: #1e293b;
       }
+      .watermark {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%) rotate(-45deg);
+        font-weight: 900;
+        z-index: 9999;
+        pointer-events: none;
+        white-space: nowrap;
+        font-size: 120px;
+        color: rgba(200, 0, 0, 0.25);
+      }
       .patient-name {
         font-size: 17px;
         font-weight: 600;
@@ -375,5 +387,8 @@
       {% endif %}
     </div>
     {% endfor %}
+    {% if is_cancelled %}
+    <div class="watermark">CANCELLED</div>
+    {% endif %}
   </body>
 </html>

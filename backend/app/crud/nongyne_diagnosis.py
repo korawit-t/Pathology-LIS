@@ -1,3 +1,4 @@
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, func as sql_func
 from app.utils.time import local_now
@@ -37,7 +38,9 @@ def get_current_diagnosis(db: Session, case_id: int):
         .first()
     )
 
-def create_nongyne_diagnosis(db: Session, obj_in: NongyneDiagnosisCreate):
+def create_nongyne_diagnosis(
+    db: Session, obj_in: NongyneDiagnosisCreate, actor_id: int | None = None
+):
     case = db.query(NongyneCytologyCase).filter(NongyneCytologyCase.id == obj_in.case_id).first()
     assert_consult_not_locked(case)
 
@@ -61,6 +64,7 @@ def create_nongyne_diagnosis(db: Session, obj_in: NongyneDiagnosisCreate):
         status="draft",
         entry_type=obj_in.entry_type,
         diagnosis_order=diagnosis_order,
+        signers=verify_signers_on_save(db, obj_in.signers, None, actor_id),
     )
     db.add(db_obj)
     db.commit()
@@ -136,6 +140,12 @@ def revise_nongyne_diagnosis(db: Session, old_diag_id: int, obj_in: NongyneDiagn
 def delete_nongyne_diagnosis(db: Session, diag_id: int):
     db_obj = get_nongyne_diagnosis_by_id(db, diag_id)
     if db_obj:
+        # Same rule as crud.surgical_diagnosis.delete_diagnosis. Correcting a
+        # signed result is a revision, which keeps the version it replaces.
+        # diagnosis_at too: it is stamped at the first sign-off and stays, while
+        # update_nongyne_diagnosis writes whatever status it is sent.
+        if db_obj.status == "signed" or db_obj.diagnosis_at is not None:
+            raise HTTPException(status_code=400, detail="Cannot delete a signed diagnosis.")
         db.delete(db_obj)
         db.commit()
         return True

@@ -28,6 +28,10 @@ class CriticalNotificationLog(Base):
 
     # Channels ที่ส่งไป (snapshot ชื่อ)
     notified_channel_names = Column(JSON, nullable=True)
+    # Channels the user picked that the message did not go out on. NULL on
+    # records saved before this column: those name every channel picked as
+    # notified, whether or not the send worked.
+    failed_channel_names = Column(JSON, nullable=True)
 
     # ผู้แจ้ง (auto-fill จาก current user)
     notified_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)

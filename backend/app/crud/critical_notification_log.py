@@ -10,6 +10,7 @@ def create(
     obj_in: CriticalNotificationLogCreate,
     notified_by_id: Optional[int] = None,
     notified_channel_names: Optional[list] = None,
+    failed_channel_names: Optional[list] = None,
 ) -> CriticalNotificationLog:
     record = CriticalNotificationLog(
         case_id=obj_in.case_id,
@@ -22,6 +23,7 @@ def create(
         note=obj_in.note,
         notified_by_id=notified_by_id,
         notified_channel_names=notified_channel_names,
+        failed_channel_names=failed_channel_names,
     )
     db.add(record)
     db.commit()

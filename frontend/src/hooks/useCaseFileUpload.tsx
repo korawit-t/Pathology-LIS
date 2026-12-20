@@ -3,6 +3,7 @@ import type { UploadFile, UploadProps } from "antd";
 import { Modal, Upload, message } from "antd";
 import { DownloadOutlined, ExclamationCircleOutlined } from "@ant-design/icons";
 import type { RequestFile } from "../types/surgical";
+import { getErrorDetail } from "../utils/errorHandler";
 
 /** Structural shape every *CaseService already exports for request-file
  * handling (surgicalCaseService.ts, gyneCytoCaseService.ts,
@@ -123,8 +124,9 @@ export function useCaseFileUpload(service: CaseFileService, editingId: number | 
           await service.deleteRequestFile(Number(file.uid));
           message.success("File deleted");
           setFileList((prev) => prev.filter((item) => item.uid !== file.uid));
-        } catch {
-          message.error("Failed to delete file");
+        } catch (err) {
+          // Refused once the case's report is out; say so.
+          message.error(getErrorDetail(err) ?? "Failed to delete file");
         }
       },
     });

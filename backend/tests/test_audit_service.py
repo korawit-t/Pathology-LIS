@@ -7,10 +7,25 @@ register_audit_listeners() again (which would double-register it)."""
 
 import uuid
 
+import pytest
+
+from app.crud.nongyne_diagnosis import create_nongyne_diagnosis
+from app.crud.surgical_diagnosis import bulk_save_draft_orchestrator
 from app.models.audit_log import AuditLog
+from app.models.nongyne_cyto_report import NongyneCytoReport, NongyneReportStatus
+from app.models.surgical_diagnosis import SurgicalDiagnosis
+from app.models.surgical_report import ReportStatus, SurgicalReport
 from app.models.user import User
 from app.models.organization import Hospital
 from app.context import current_user_id, current_ip
+from app.schemas.nongyne_diagnosis import NongyneDiagnosisCreate
+from tests.factories import (
+    build_bulk_save_payload,
+    make_bare_nongyne_case,
+    make_hospital,
+    make_patient,
+    make_signable_case,
+)
 
 
 def _make_tracked_user(db, **overrides) -> User:
@@ -116,3 +131,161 @@ class TestDeleteTracking:
         assert len(logs) == 1
         assert logs[0].old_values["full_name"] == "To Be Deleted"
         assert "hashed_password" not in logs[0].old_values
+
+
+def _updates(db, resource_type: str, resource_id: int):
+    db.expire_all()
+    return [entry for entry in _logs_for(db, resource_type, resource_id) if entry.action == "UPDATE"]
+
+
+class TestReportTextAfterSignOut:
+    """Text columns are left out of the log for size while a case is being
+    written up. Once it has been signed out, what the text said before an edit
+    was kept nowhere at all."""
+
+    def _diagnosis(self, db, admin_user, status):
+        case, specimen = make_signable_case(db, registrar_id=admin_user[0].id)
+        row = SurgicalDiagnosis(
+            case_id=case.id,
+            surgical_specimen_id=specimen.id,
+            diagnosis="Benign",
+            diagnosis_order=1,
+            status=status,
+        )
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+        return row
+
+    def test_editing_a_signed_diagnosis_keeps_both_texts(self, db, admin_user):
+        row = self._diagnosis(db, admin_user, "signed")
+
+        row.diagnosis = "Adenocarcinoma"
+        db.commit()
+
+        (entry,) = _updates(db, "SurgicalDiagnosis", row.id)
+        assert entry.old_values == {"diagnosis": "Benign"}
+        assert entry.new_values == {"diagnosis": "Adenocarcinoma"}
+
+    def test_taking_the_signature_off_in_the_same_save_does_not_hide_it(self, db, admin_user):
+        row = self._diagnosis(db, admin_user, "signed")
+
+        row.status = "draft"
+        row.diagnosis = "Adenocarcinoma"
+        db.commit()
+
+        (entry,) = _updates(db, "SurgicalDiagnosis", row.id)
+        assert entry.old_values == {"status": "signed", "diagnosis": "Benign"}
+
+    def test_writing_up_a_draft_is_not_logged(self, db, admin_user):
+        row = self._diagnosis(db, admin_user, "draft")
+
+        row.diagnosis = "Benign, favour"
+        db.commit()
+
+        assert _updates(db, "SurgicalDiagnosis", row.id) == []
+
+    @pytest.mark.parametrize(
+        "status,logged",
+        [(None, False), ("DRAFT", False), ("PENDING_APPROVAL", True), ("PUBLISHED", True)],
+    )
+    def test_nongyne_text_follows_the_case_report(self, db, admin_user, status, logged):
+        case = make_bare_nongyne_case(db, registrar_id=admin_user[0].id)
+        diag = create_nongyne_diagnosis(db, NongyneDiagnosisCreate(case_id=case.id, diagnosis="Negative"))
+        if status:
+            db.add(NongyneCytoReport(
+                case_id=case.id,
+                hospital_id=case.hospital_id,
+                accession_no=case.accession_no,
+                status=getattr(NongyneReportStatus, status),
+            ))
+            db.commit()
+        db.refresh(diag)
+
+        diag.diagnosis = "Positive for malignancy"
+        db.commit()
+
+        texts = [entry.old_values.get("diagnosis") for entry in _updates(db, "NongyneDiagnosis", diag.id)]
+        assert ("Negative" in texts) is logged
+
+    @pytest.mark.parametrize("signed_out", [True, False])
+    def test_gross_text_saved_from_the_report_form(self, db, admin_user, pathologist_user, signed_out):
+        """That save writes with Query.update(), which the listener never sees."""
+        case, specimen = make_signable_case(db, registrar_id=admin_user[0].id)
+        specimen.gross_description = "One piece, 2 cm"
+        db.commit()
+        if signed_out:
+            db.add(SurgicalReport(
+                case_id=case.id,
+                hospital_id=case.hospital_id,
+                accession_no=case.accession_no,
+                status=ReportStatus.PUBLISHED,
+            ))
+        db.commit()
+
+        def save(text):
+            payload = build_bulk_save_payload(
+                case.id, specimen.id, pathologist_user[0].id, gross_descriptions={str(specimen.id): text}
+            )
+            bulk_save_draft_orchestrator(db, payload, current_user_id=pathologist_user[0].id)
+
+        save("One piece, 2 cm")  # unchanged: nothing to record
+        assert _updates(db, "SurgicalSpecimen", specimen.id) == []
+
+        save("Two pieces, 5 cm")
+
+        entries = _updates(db, "SurgicalSpecimen", specimen.id)
+        assert specimen.gross_description == "Two pieces, 5 cm"
+        if not signed_out:
+            assert entries == []
+            return
+        (entry,) = entries
+        assert entry.old_values == {"gross_description": "One piece, 2 cm"}
+        assert entry.new_values == {"gross_description": "Two pieces, 5 cm"}
+
+
+class TestHospitalAccess:
+    """Which hospitals' reports an outside account can read."""
+
+    def test_granting_and_removing_a_hospital_is_logged(self, db):
+        first, second = make_hospital(db), make_hospital(db)
+        user = _make_tracked_user(db, hospitals=[first])
+        (created,) = _logs_for(db, "User", user.id)
+        assert created.new_values["hospital_ids"] == [first.id]
+
+        user.hospitals = [first, second]
+        db.commit()
+        user.hospitals = []
+        db.commit()
+
+        changes = [
+            (entry.old_values, entry.new_values)
+            for entry in sorted(_updates(db, "User", user.id), key=lambda entry: entry.id)
+        ]
+        assert changes == [
+            ({"hospital_ids": [first.id]}, {"hospital_ids": [first.id, second.id]}),
+            ({"hospital_ids": [first.id, second.id]}, {"hospital_ids": []}),
+        ]
+
+    def test_saving_the_same_hospitals_is_not_a_change(self, db):
+        hospital = make_hospital(db)
+        user = _make_tracked_user(db, hospitals=[hospital])
+
+        user.hospitals = [hospital]
+        db.commit()
+
+        assert _updates(db, "User", user.id) == []
+
+
+class TestPatientIdentity:
+    def test_changing_name_and_cid_is_logged(self, db):
+        patient = make_patient(db, name="Somchai")
+        old_cid = patient.cid
+
+        patient.name = "Somsak"
+        patient.cid = uuid.uuid4().hex[:13]
+        db.commit()
+
+        (entry,) = _updates(db, "Patient", patient.id)
+        assert entry.old_values == {"name": "Somchai", "cid": old_cid}
+        assert entry.new_values == {"name": "Somsak", "cid": patient.cid}
