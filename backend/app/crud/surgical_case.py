@@ -23,6 +23,7 @@ from app.enums.case_states import (
     surgical_at_or_past,
 )
 from app.utils.case_patch_guard import GROSSING_STATUSES, take_status
+from app.utils.number_lock import lock_number_series
 
 
 def _get_next_accession_no(db: Session) -> str:
@@ -32,12 +33,12 @@ def _get_next_accession_no(db: Session) -> str:
     letter = (settings.surgical_accession_prefix or "S") if settings else "S"
     prefix = f"{letter}{current_year_short}-"
 
-    # 🔍 with_for_update() ถูกต้องแล้ว เพื่อป้องกัน Race Condition ตอนเจนเลขพร้อมกัน
+    # กันเลขซ้ำเมื่อกด Save พร้อมกัน: คนที่สองรอจนเคสแรก commit แล้วค่อยอ่านเลขล่าสุด
+    lock_number_series(db, prefix)
     last_case = (
         db.query(SurgicalCase.accession_no)
         .filter(SurgicalCase.accession_no.like(f"{prefix}%"))
         .order_by(SurgicalCase.accession_no.desc())
-        .with_for_update()
         .first()
     )
 
@@ -58,7 +59,7 @@ def create_case_with_specimens(
     db: Session, case_in: SurgicalCaseCreate, registrar_id: int
 ):
     try:
-        # 1. เจนเลข Accession Number (ล็อค Row จนกว่าจะ commit)
+        # 1. เจนเลข Accession Number (ล็อกชุดเลขจนกว่าจะ commit)
         new_accession_no = _get_next_accession_no(db)
 
         # 2. เตรียมข้อมูล Case (ถอด specimens ออกก่อนสร้าง)

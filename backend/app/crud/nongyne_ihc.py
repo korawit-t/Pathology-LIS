@@ -4,6 +4,7 @@ from app.models.nongyne_cyto_stain import NongyneCytologyStain
 from app.models.anatomical_pathology_test import AnatomicalPathologyTest
 from app.models.ihc_marker_option import IHCMarkerOption
 from app.schemas.ihc import NongyneIHCResultUpsert
+from app.utils.time import local_now
 
 
 def _sync_stain_status(db: Session, case_id: int, ap_test_id: int, has_result: bool) -> None:
@@ -58,11 +59,19 @@ def get_ihc_panel_for_nongyne_case(db: Session, case_id: int) -> list:
     return panel
 
 
-def upsert_nongyne_result(db: Session, obj_in: NongyneIHCResultUpsert) -> NongyneIHCResult:
-    existing = db.query(NongyneIHCResult).filter(
-        NongyneIHCResult.case_id == obj_in.case_id,
-        NongyneIHCResult.ap_test_id == obj_in.ap_test_id,
+def get_nongyne_result(db: Session, result_id: int) -> NongyneIHCResult | None:
+    return db.query(NongyneIHCResult).filter(NongyneIHCResult.id == result_id).first()
+
+
+def get_nongyne_result_for_marker(db: Session, case_id: int, ap_test_id: int) -> NongyneIHCResult | None:
+    return db.query(NongyneIHCResult).filter(
+        NongyneIHCResult.case_id == case_id,
+        NongyneIHCResult.ap_test_id == ap_test_id,
     ).first()
+
+
+def upsert_nongyne_result(db: Session, obj_in: NongyneIHCResultUpsert) -> NongyneIHCResult:
+    existing = get_nongyne_result_for_marker(db, obj_in.case_id, obj_in.ap_test_id)
     if existing:
         existing.selected_option = obj_in.selected_option
         existing.numeric_value = obj_in.numeric_value
@@ -70,6 +79,9 @@ def upsert_nongyne_result(db: Session, obj_in: NongyneIHCResultUpsert) -> Nongyn
     else:
         existing = NongyneIHCResult(**obj_in.model_dump())
         db.add(existing)
+    # Compared with the report's published_at (also local_now) to tell whether
+    # this result went out with it: case_lock.assert_nongyne_ihc_result_unlocked
+    existing.updated_at = local_now()
 
     _sync_stain_status(
         db, obj_in.case_id, obj_in.ap_test_id,

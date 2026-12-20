@@ -20,6 +20,7 @@ from app.his_adapters import (
 )
 import app.his_adapters as his_adapters
 from app.dependencies.auth import get_current_user
+from app.services.his_hospital import get_his_hospital_id
 
 router = APIRouter(
     prefix="/his",
@@ -113,7 +114,7 @@ def get_visits_today(his_db: Session = Depends(get_his_db)):
 
 
 @router.get("/info", response_model=HisInfo)
-def get_his_info():
+def get_his_info(db: Session = Depends(get_db)):
     """Which HIS this deployment is connected to and what it can do.
 
     Answers from configuration alone — it never queries the HIS — so it is
@@ -130,6 +131,7 @@ def get_his_info():
         features={
             f: bool(configured and adapter.supports(f)) for f in ALL_HIS_FEATURES
         },
+        hospital_id=get_his_hospital_id(db) if configured else None,
     )
 
 

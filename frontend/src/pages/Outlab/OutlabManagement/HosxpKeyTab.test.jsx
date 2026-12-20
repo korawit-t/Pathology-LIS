@@ -155,6 +155,27 @@ describe("HosxpKeyTab", () => {
     expect(screen.queryByText("No appointments found in HosXP")).not.toBeInTheDocument();
   });
 
+  it("offers appointments only for patients of the HIS's own hospital", async () => {
+    // The lookup is by HN alone: another hospital's number is somebody else there.
+    SurgicalBlockStainService.getOutlabRuns.mockResolvedValue([
+      run({
+        details: [
+          detail({ id: 1, accession_no: "S26-00001", hospital_id: 1 }),
+          detail({ id: 2, accession_no: "S26-00002", hospital_id: 2 }),
+        ],
+      }),
+    ]);
+    const { container } = render(<HosxpKeyTab refreshTrigger={0} hisHospitalId={1} />);
+    await waitFor(() => expect(screen.getByText("S26-00002")).toBeInTheDocument());
+
+    const toggleOf = (accession) =>
+      [...container.querySelectorAll("tr.ant-table-row")]
+        .find((row) => row.textContent.includes(accession))
+        .querySelector(".ant-table-row-expand-icon");
+    expect(toggleOf("S26-00001")).not.toHaveClass("ant-table-row-expand-icon-spaced");
+    expect(toggleOf("S26-00002")).toHaveClass("ant-table-row-expand-icon-spaced");
+  });
+
   it("on a HIS without appointments, rows don't expand and nothing asks for them", async () => {
     SurgicalBlockStainService.getOutlabRuns.mockResolvedValue([run({ details: [detail({ id: 1 })] })]);
     const { container } = render(

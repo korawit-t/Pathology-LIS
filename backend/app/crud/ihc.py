@@ -102,6 +102,9 @@ def upsert_result(db: Session, obj_in: IHCResultUpsert) -> IHCResult:
     db.refresh(existing)
     return existing
 
+def get_result(db: Session, result_id: int) -> IHCResult | None:
+    return db.query(IHCResult).filter(IHCResult.id == result_id).first()
+
 def delete_result(db: Session, result_id: int) -> bool:
     obj = db.query(IHCResult).filter(IHCResult.id == result_id).first()
     if not obj:
@@ -187,10 +190,13 @@ def upsert_extra_value(db: Session, obj_in: IHCResultExtraValueUpsert) -> IHCRes
             IHCResult.ap_test_id == field.ap_test_id,
         ).first()
         if result:
-            db.query(IHCResultExtraValue).filter(
+            existing = db.query(IHCResultExtraValue).filter(
                 IHCResultExtraValue.ihc_result_id == result.id,
                 IHCResultExtraValue.field_id == obj_in.field_id,
-            ).delete()
+            ).first()
+            if existing:
+                # Not a bulk delete: the audit log only sees deletes of objects
+                db.delete(existing)
             db.commit()
         return None
 

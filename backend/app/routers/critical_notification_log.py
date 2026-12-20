@@ -20,6 +20,7 @@ from app.models.nongyne_cyto_case import NongyneCytologyCase
 from app.models.patient import Patient
 from app.dependencies.auth import get_current_user
 from app.utils.patient_name import full_patient_name
+from app.services.his_hospital import is_his_patient
 from app.services.notification_service import (
     broadcast_to_channels,
     build_his_patient_context,
@@ -79,6 +80,7 @@ def _lookup_case_data(db: Session, case_id: int, case_type: str) -> dict:
         "clinician": case.clinician_name or "-",
         "id_case": case.accession_no or str(case_id),
         "specimen": _lookup_specimen(db, case, case_type),
+        "hospital_id": case.hospital_id,
     }
 
 router = APIRouter(prefix="/critical-notification-logs", tags=["Critical Notification Log"])
@@ -186,7 +188,11 @@ async def create(
 
             specimen = case_data.get("specimen") or ""
             admission = appointments = ""
-            if obj_in.notification_type in _HIS_LOOKUP_TYPES:
+            # The HIS is searched by HN, so only for its own hospital's patients:
+            # another hospital's HN would bring back somebody else's ward.
+            if obj_in.notification_type in _HIS_LOOKUP_TYPES and is_his_patient(
+                db, case_data.get("hospital_id")
+            ):
                 admission, appointments = build_his_patient_context(case_data.get("hn"))
             template = _augment_template(
                 template,

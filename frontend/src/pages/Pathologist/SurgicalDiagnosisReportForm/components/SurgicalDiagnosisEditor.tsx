@@ -368,6 +368,7 @@ const SurgicalDiagnosisEditor: React.FC<SurgicalDiagnosisEditorProps> = ({
                 <IHCResultPanel
                   specimenId={specimen.id}
                   isLocked={isLocked}
+                  ensureEditable={ensureImageEditable}
                 />
               </div>
             </div>

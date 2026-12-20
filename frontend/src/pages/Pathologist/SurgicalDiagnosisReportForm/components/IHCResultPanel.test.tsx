@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
-import { Form } from "antd";
+import { Form, message } from "antd";
 import type { FormInstance } from "antd";
 import IHCResultPanel from "./IHCResultPanel";
 import { IHCService, IHCMarkerWithResult } from "../../../../services/ihcService";
@@ -74,7 +74,7 @@ const makeMarker = (overrides: Record<string, unknown> = {}): IHCMarkerWithResul
 let formRef: FormInstance;
 
 const renderPanel = (
-  props: { specimenId: number; isLocked: boolean },
+  props: { specimenId: number; isLocked: boolean; ensureEditable?: () => Promise<boolean> },
   initialValues: Record<string, unknown> = {},
 ) => {
   const Wrapper = () => {
@@ -119,6 +119,54 @@ describe("IHCResultPanel", () => {
     renderPanel({ specimenId: 5, isLocked: false });
     expect(await screen.findByText("ER")).toBeInTheDocument();
     expect(screen.getByText("Positive")).toBeInTheDocument();
+  });
+
+  describe("on a signed-out case", () => {
+    it("saves the addendum draft before the result", async () => {
+      mockGetPanel.mockResolvedValue([makeMarker({ options: [makeOption()] })]);
+      const order: string[] = [];
+      const ensureEditable = vi.fn(async () => {
+        order.push("draft");
+        return true;
+      });
+      mockUpsertResult.mockImplementation(async (payload) => {
+        order.push("result");
+        return { id: 1, updated_at: "2026-01-01T00:00:00Z", ...payload };
+      });
+      renderPanel({ specimenId: 5, isLocked: false, ensureEditable });
+
+      fireEvent.click(await screen.findByText("Positive"));
+
+      await waitFor(() => expect(order).toEqual(["draft", "result"]));
+    });
+
+    it("drops the change when the draft could not be saved", async () => {
+      mockGetPanel.mockResolvedValue([makeMarker({ options: [makeOption()] })]);
+      const ensureEditable = vi.fn().mockResolvedValue(false);
+      renderPanel({ specimenId: 5, isLocked: false, ensureEditable });
+
+      fireEvent.click(await screen.findByText("Positive"));
+
+      await waitFor(() => expect(ensureEditable).toHaveBeenCalled());
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(mockUpsertResult).not.toHaveBeenCalled();
+    });
+
+    it("shows the server's reason when the result is refused", async () => {
+      const error = vi.spyOn(message, "error").mockImplementation(() => undefined as never);
+      mockGetPanel.mockResolvedValue([makeMarker({ options: [makeOption()] })]);
+      mockUpsertResult.mockRejectedValue({
+        response: { status: 423, data: { detail: "Case is locked (status: cancelled)." } },
+      });
+      renderPanel({ specimenId: 5, isLocked: false });
+
+      fireEvent.click(await screen.findByText("Positive"));
+
+      await waitFor(() => expect(error).toHaveBeenCalledWith("Case is locked (status: cancelled)."));
+      error.mockRestore();
+    });
   });
 
   it("auto-marks the case pending when markers exist but none have results yet", async () => {

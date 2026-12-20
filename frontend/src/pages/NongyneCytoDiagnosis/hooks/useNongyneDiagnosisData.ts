@@ -232,11 +232,18 @@ export function useNongyneDiagnosisData(
           : prev,
       );
 
-      const isCreate = !diagnosis || opts.isAddendumMode;
-      if (diagnosis && !opts.isAddendumMode) {
+      // An addendum is one new entry, not one per save: the first save (Save
+      // Draft, Preview PDF or Sign-off, whichever comes first) creates it and
+      // the later ones write to that draft. Only a signed entry is never
+      // written over while addending.
+      const isCreate =
+        !diagnosis || (opts.isAddendumMode && diagnosis.status !== "draft");
+      if (!isCreate) {
         await NongyneDiagnosisService.update(diagnosis.id, { ...diagnosisValues, signers });
       } else {
-        await NongyneDiagnosisService.create({
+        // Kept here as well as by the caller's refetch: Preview PDF doesn't
+        // refetch, and the next save would create the entry a second time.
+        const created = await NongyneDiagnosisService.create({
           ...diagnosisValues,
           case_id: Number(caseId),
           ...(opts.isAddendumMode && opts.prevDiagnosis
@@ -246,6 +253,7 @@ export function useNongyneDiagnosisData(
               }
             : {}),
         });
+        if (created) setDiagnosis(created);
       }
       return { isCreate };
     },

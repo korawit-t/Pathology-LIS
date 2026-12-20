@@ -8,6 +8,7 @@ import SurgicalBlockStainService from "../../../services/surgicalBlockStainServi
 import { StainingRunResponse, StainRequest } from "../../../types/stains";
 import PageContainer from "../../../components/Layout/PageContainer";
 import { executePrint } from "./utils/generateHEStickers";
+import { getErrorDetail } from "../../../utils/errorHandler";
 
 const { Title } = Typography;
 
@@ -61,8 +62,8 @@ const PrintStickerHE: React.FC = () => {
       await SurgicalBlockStainService.deleteStainingRun(runId);
       message.success("Run deleted successfully");
       setRefreshKey((k) => k + 1);
-    } catch {
-      message.error("Failed to delete the run");
+    } catch (err) {
+      message.error(getErrorDetail(err) || "Failed to delete the run");
     }
   };
 

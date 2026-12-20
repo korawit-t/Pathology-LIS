@@ -25,6 +25,10 @@ HIS_TYPE = os.getenv("HIS_TYPE", "hosxp").lower().strip()
 # unset, the adapter's own default name is used.
 HIS_DISPLAY_NAME = os.getenv("HIS_DISPLAY_NAME", "").strip()
 
+# The hospital (hospitals.id) this HIS belongs to. Needed only when the LIS
+# serves more than one; read it through app/services/his_hospital.py.
+HIS_HOSPITAL_ID = os.getenv("HIS_HOSPITAL_ID", "").strip()
+
 
 class HisFeature:
     """Feature keys an adapter may support. Also the keys of

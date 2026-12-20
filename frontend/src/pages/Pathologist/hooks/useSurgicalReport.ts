@@ -543,7 +543,7 @@ export const useSurgicalReport = (
       } catch (error) {
         // The service rethrows the server's detail as a plain string.
         message.error(
-          `บันทึกร่าง Addendum ไม่สำเร็จ จึงยังแก้รูปไม่ได้${typeof error === "string" ? `: ${error}` : ""}`,
+          `บันทึกร่าง Addendum ไม่สำเร็จ จึงยังแก้ไขไม่ได้${typeof error === "string" ? `: ${error}` : ""}`,
         );
         return false;
       } finally {

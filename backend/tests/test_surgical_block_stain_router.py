@@ -84,8 +84,15 @@ class TestUpdateAndDelete:
         assert updated.status_code == 200
         assert updated.json()["status"] == "stained"
 
-        deleted = pathologist_client.delete(f"/surgical-block-stains/{created['id']}")
-        assert deleted.status_code == 200
+        # Stained: no longer an order that can be taken back.
+        refused = pathologist_client.delete(f"/surgical-block-stains/{created['id']}")
+        assert refused.status_code == 400
+        assert "only a pending order" in refused.json()["detail"]
+
+        fresh = pathologist_client.post(
+            "/surgical-block-stains", json={"block_id": block.id, "test_id": test.id, "slide_no": 2},
+        ).json()
+        assert pathologist_client.delete(f"/surgical-block-stains/{fresh['id']}").status_code == 200
 
 
 class TestMarkPrinted:

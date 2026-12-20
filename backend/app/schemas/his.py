@@ -44,6 +44,7 @@ class HisInfo(BaseModel):
     his_type: str                     # HIS_TYPE key, e.g. "hosxp", "custom"
     display_name: str                 # name shown to users, e.g. "HOSxP", "SSB"
     features: Dict[str, bool]         # HisFeature key -> available right now
+    hospital_id: Optional[int] = None  # the hospital this HIS belongs to; None = not known
 
 
 class HisInboxStatus(BaseModel):

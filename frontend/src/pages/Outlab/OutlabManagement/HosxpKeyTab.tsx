@@ -30,6 +30,7 @@ interface HosxpKeyItem {
   stain_name: string;
   is_hosxp_keyed: boolean;
   hosxp_keyed_at?: string | null;
+  hospital_id?: number | null;
 }
 
 interface HosxpKeyTabProps {
@@ -38,12 +39,16 @@ interface HosxpKeyTabProps {
   hisName?: string;
   /** Whether the HIS can list appointments; rows only expand when it can. */
   appointmentsAvailable?: boolean;
+  /** The hospital the HIS belongs to: another hospital's HN would bring up
+   * somebody else's appointments. */
+  hisHospitalId?: number | null;
 }
 
 export const HosxpKeyTab: React.FC<HosxpKeyTabProps> = ({
   refreshTrigger,
   hisName = "HIS",
   appointmentsAvailable = true,
+  hisHospitalId,
 }) => {
   const { resolveCaseInfo } = useCaseInfoByAccession();
   const [runs, setRuns] = useState<OutlabRun[]>([]);
@@ -112,6 +117,7 @@ export const HosxpKeyTab: React.FC<HosxpKeyTabProps> = ({
         stain_name: d.stain_order?.test?.name || "Unknown",
         is_hosxp_keyed: !!d.is_hosxp_keyed,
         hosxp_keyed_at: d.hosxp_keyed_at,
+        hospital_id: d.hospital_id,
       };
     })
   );
@@ -311,6 +317,8 @@ export const HosxpKeyTab: React.FC<HosxpKeyTabProps> = ({
         // appointment lookup behind each row's expansion is HIS-specific
         // (HOSxP's oapp) — on a HIS without it every expand would 501.
         expandable={appointmentsAvailable ? {
+          rowExpandable: (record) =>
+            !hisHospitalId || !record.hospital_id || record.hospital_id === hisHospitalId,
           onExpand: (expanded, record) => {
             if (expanded) fetchAppointments(record.hn);
           },

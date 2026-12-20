@@ -392,7 +392,14 @@ def delete_block_refusal(block: SurgicalBlock):
         return f"Block {code} is already {stage} and can't be deleted."
     if block.processing_record is not None:
         return f"Block {code} is already in a Tissue Processing run and can't be deleted."
-    if any(stain.is_printed for stain in block.stains):
+    # With the tissue processing workflow off a block stays "grossed" while its
+    # slides are stained and read, so its own status says nothing then.
+    done = next((s for s in block.stains if s.status != "pending"), None)
+    if done is not None:
+        return f"A slide of block {code} is already {done.status}, so the block can't be deleted."
+    # printed_at too: undoing a staining run clears is_printed for a reprint,
+    # but the first sticker is still out there.
+    if any(stain.is_printed or stain.printed_at for stain in block.stains):
         return f"A slide sticker for block {code} has been printed, so it can't be deleted."
     return None
 

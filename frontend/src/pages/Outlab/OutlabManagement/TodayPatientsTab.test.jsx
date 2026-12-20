@@ -34,7 +34,7 @@ describe("TodayPatientsTab", () => {
 
   it("excludes patients who did not visit today", async () => {
     SurgicalBlockStainService.getPendingOutlabByHn.mockResolvedValue({
-      "HN-001": { patient_name: "Somchai Jaidee", items: [pendingItem()] },
+      "HN-001": { hn: "HN-001", patient_name: "Somchai Jaidee", items: [pendingItem()] },
     });
     HisService.getVisitsToday.mockResolvedValue({ hns: ["HN-999"] }); // someone else visited, not HN-001
     render(<TodayPatientsTab refreshTrigger={0} />);
@@ -45,8 +45,8 @@ describe("TodayPatientsTab", () => {
 
   it("lists a patient who visited today and still has unkeyed stains, sorted by patient name", async () => {
     SurgicalBlockStainService.getPendingOutlabByHn.mockResolvedValue({
-      "HN-A": { patient_name: "Zebra", items: [pendingItem({ id: 1, accession_no: "S26-00001" })] },
-      "HN-B": { patient_name: "Amara", items: [pendingItem({ id: 2, accession_no: "S26-00002" })] },
+      "HN-A": { hn: "HN-A", patient_name: "Zebra", items: [pendingItem({ id: 1, accession_no: "S26-00001" })] },
+      "HN-B": { hn: "HN-B", patient_name: "Amara", items: [pendingItem({ id: 2, accession_no: "S26-00002" })] },
     });
     HisService.getVisitsToday.mockResolvedValue({ hns: ["HN-A", "HN-B"] });
     render(<TodayPatientsTab refreshTrigger={0} />);
@@ -58,7 +58,7 @@ describe("TodayPatientsTab", () => {
 
   it("shows the pending-outlab alert for patients who visited today", async () => {
     SurgicalBlockStainService.getPendingOutlabByHn.mockResolvedValue({
-      "HN-001": { patient_name: "Somchai", items: [pendingItem()] },
+      "HN-001": { hn: "HN-001", patient_name: "Somchai", items: [pendingItem()] },
     });
     HisService.getVisitsToday.mockResolvedValue({ hns: ["HN-001"] });
     render(<TodayPatientsTab refreshTrigger={0} />);
@@ -73,7 +73,7 @@ describe("TodayPatientsTab", () => {
     // rows always rendered collapsed. Expand state is now seeded from every
     // fresh fetch instead, via controlled expandedRowKeys.
     SurgicalBlockStainService.getPendingOutlabByHn.mockResolvedValue({
-      "HN-001": { patient_name: "Somchai", items: [pendingItem({ id: 1, block_code: "A1" })] },
+      "HN-001": { hn: "HN-001", patient_name: "Somchai", items: [pendingItem({ id: 1, block_code: "A1" })] },
     });
     HisService.getVisitsToday.mockResolvedValue({ hns: ["HN-001"] });
     render(<TodayPatientsTab refreshTrigger={0} />);
@@ -82,9 +82,31 @@ describe("TodayPatientsTab", () => {
     expect(screen.getByText("Key")).toBeInTheDocument(); // visible without expanding anything first
   });
 
+  it("keeps two hospitals' patients with the same HN apart", async () => {
+    SurgicalBlockStainService.getPendingOutlabByHn.mockResolvedValue({
+      "HN-001": { hn: "HN-001", hospital_name: "Hospital A", patient_name: "Somchai", items: [pendingItem({ id: 1 })] },
+      "HN-001#2": { hn: "HN-001", hospital_name: "Hospital B", patient_name: "Malee", items: [pendingItem({ id: 2 })] },
+    });
+    HisService.getVisitsToday.mockResolvedValue({ hns: ["HN-001"] });
+    SurgicalBlockStainService.toggleHosxpKeyed.mockResolvedValue({});
+    render(<TodayPatientsTab refreshTrigger={0} />);
+
+    await waitFor(() => expect(screen.getAllByText("HN-001")).toHaveLength(2));
+    expect(screen.getByText("Hospital A")).toBeInTheDocument();
+    expect(screen.getByText("Hospital B")).toBeInTheDocument();
+
+    // Rows are sorted by name: Malee's first
+    fireEvent.click(screen.getAllByText("Key All")[0]);
+
+    await waitFor(() => expect(screen.queryByText("Malee")).not.toBeInTheDocument());
+    expect(SurgicalBlockStainService.toggleHosxpKeyed.mock.calls).toEqual([[2, true]]);
+    expect(screen.getByText("Somchai")).toBeInTheDocument();
+  });
+
   it("removes just the keyed item, keeping the row if other items remain", async () => {
     SurgicalBlockStainService.getPendingOutlabByHn.mockResolvedValue({
       "HN-001": {
+        hn: "HN-001",
         patient_name: "Somchai",
         items: [pendingItem({ id: 1, block_code: "A1" }), pendingItem({ id: 2, block_code: "A2" })],
       },
@@ -105,6 +127,7 @@ describe("TodayPatientsTab", () => {
   it("removes the whole patient row after Key All", async () => {
     SurgicalBlockStainService.getPendingOutlabByHn.mockResolvedValue({
       "HN-001": {
+        hn: "HN-001",
         patient_name: "Somchai",
         items: [pendingItem({ id: 1 }), pendingItem({ id: 2, block_code: "A2" })],
       },
@@ -127,7 +150,7 @@ describe("TodayPatientsTab when the HIS cannot be reached", () => {
   // telling staff there was nothing to key in precisely when we could not tell.
   const onePendingPatient = () =>
     SurgicalBlockStainService.getPendingOutlabByHn.mockResolvedValue({
-      "HN-001": { patient_name: "Somchai Jaidee", items: [pendingItem()] },
+      "HN-001": { hn: "HN-001", patient_name: "Somchai Jaidee", items: [pendingItem()] },
     });
 
   it("does not claim all clear", async () => {

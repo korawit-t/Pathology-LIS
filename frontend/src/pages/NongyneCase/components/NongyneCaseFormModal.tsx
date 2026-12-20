@@ -576,7 +576,7 @@ const NongyneCaseFormModal: React.FC<NongyneCaseFormModalProps> = ({
               hn: record.hn || undefined,
               vn: record.vn || undefined,
               an: record.an || undefined,
-              hospital_id: matchedHospitalId,
+              hospital_id: matchedHospitalId ?? form.getFieldValue("hospital_id"),
               department_id: matchedDepartmentId,
               medical_scheme_id: matchedSchemeId,
               clinician_name: record.doctor || undefined,

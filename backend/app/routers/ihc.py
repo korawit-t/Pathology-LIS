@@ -29,6 +29,10 @@ from app.schemas.ihc import (
 )
 import app.crud.ihc as ihc_crud
 import app.crud.nongyne_ihc as nongyne_ihc_crud
+from app.utils.case_lock import (
+    assert_nongyne_ihc_result_unlocked,
+    assert_surgical_specimen_unlocked,
+)
 from app.utils.surgical_labels import label_order_by
 
 router = APIRouter(
@@ -125,18 +129,23 @@ def get_panel(specimen_id: int, db: Session = Depends(get_db)):
 
 @router.put("/results", response_model=IHCResultResponse, dependencies=[Depends(CAN_WRITE_REPORT)])
 def upsert_result(payload: IHCResultUpsert, db: Session = Depends(get_db)):
+    assert_surgical_specimen_unlocked(db, payload.surgical_specimen_id)
     return ihc_crud.upsert_result(db, payload)
 
 
 @router.delete("/results/{result_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(CAN_WRITE_REPORT)])
 def delete_result(result_id: int, db: Session = Depends(get_db)):
-    if not ihc_crud.delete_result(db, result_id):
+    result = ihc_crud.get_result(db, result_id)
+    if not result:
         raise HTTPException(status_code=404, detail="Result not found")
+    assert_surgical_specimen_unlocked(db, result.surgical_specimen_id)
+    ihc_crud.delete_result(db, result_id)
     return None
 
 
 @router.put("/result-extra-values", response_model=Optional[IHCResultExtraValueResponse], dependencies=[Depends(CAN_WRITE_REPORT)])
 def upsert_result_extra_value(payload: IHCResultExtraValueUpsert, db: Session = Depends(get_db)):
+    assert_surgical_specimen_unlocked(db, payload.surgical_specimen_id)
     return ihc_crud.upsert_extra_value(db, payload)
 
 
@@ -149,13 +158,18 @@ def get_nongyne_panel(case_id: int, db: Session = Depends(get_db)):
 
 @router.put("/nongyne-results", response_model=NongyneIHCResultResponse, dependencies=[Depends(CAN_WRITE_REPORT)])
 def upsert_nongyne_result(payload: NongyneIHCResultUpsert, db: Session = Depends(get_db)):
+    existing = nongyne_ihc_crud.get_nongyne_result_for_marker(db, payload.case_id, payload.ap_test_id)
+    assert_nongyne_ihc_result_unlocked(db, payload.case_id, existing)
     return nongyne_ihc_crud.upsert_nongyne_result(db, payload)
 
 
 @router.delete("/nongyne-results/{result_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(CAN_WRITE_REPORT)])
 def delete_nongyne_result(result_id: int, db: Session = Depends(get_db)):
-    if not nongyne_ihc_crud.delete_nongyne_result(db, result_id):
+    result = nongyne_ihc_crud.get_nongyne_result(db, result_id)
+    if not result:
         raise HTTPException(status_code=404, detail="Result not found")
+    assert_nongyne_ihc_result_unlocked(db, result.case_id, result)
+    nongyne_ihc_crud.delete_nongyne_result(db, result_id)
     return None
 
 

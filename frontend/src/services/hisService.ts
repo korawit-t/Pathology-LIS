@@ -34,6 +34,9 @@ export interface HisInfo {
   display_name: string;
   /** What the connected HIS can do right now; all false when not configured. */
   features: Record<HisFeature, boolean>;
+  /** The hospital this HIS belongs to (its HNs mean nothing at another one);
+   * null when the server doesn't know — see HIS_HOSPITAL_ID in backend/.env. */
+  hospital_id?: number | null;
 }
 
 /**

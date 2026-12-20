@@ -42,6 +42,7 @@ import {
 } from "../../../../services/ihcService";
 import { useAuth } from "../../../../hooks/useAuth";
 import UserService from "../../../../services/userService";
+import { getErrorDetail } from "../../../../utils/errorHandler";
 
 const { Text } = Typography;
 
@@ -50,6 +51,10 @@ const DEFAULT_PREFIX = "Immunohistochemical staining reveals:";
 interface IHCResultPanelProps {
   specimenId: number;
   isLocked: boolean;
+  /** Runs before a change is saved. The server refuses IHC changes on a
+   * signed-out case until an addendum draft exists, so this saves one first;
+   * false = it couldn't, and the change is dropped (it has told the user). */
+  ensureEditable?: () => Promise<boolean>;
 }
 
 function generateIHCHtml(
@@ -300,6 +305,7 @@ const SortableMarkerRow: React.FC<SortableMarkerRowProps> = ({
 const IHCResultPanel: React.FC<IHCResultPanelProps> = ({
   specimenId,
   isLocked,
+  ensureEditable = () => Promise.resolve(true),
 }) => {
   const form = Form.useFormInstance();
   const { user, updateUser } = useAuth();
@@ -406,14 +412,15 @@ const IHCResultPanel: React.FC<IHCResultPanelProps> = ({
         note: current?.result?.note ?? null,
         ...patch,
       };
+      if (!(await ensureEditable())) return;
       const saved = await IHCService.upsertResult(payload);
       setPanel((prev) =>
         prev.map((item) =>
           item.ap_test_id === apTestId ? { ...item, result: saved } : item
         )
       );
-    } catch {
-      message.error("Failed to save IHC result");
+    } catch (err) {
+      message.error(getErrorDetail(err) || "Failed to save IHC result");
     } finally {
       setSaving((s) => ({ ...s, [apTestId]: false }));
     }
@@ -436,6 +443,7 @@ const IHCResultPanel: React.FC<IHCResultPanelProps> = ({
     const key = `${apTestId}-${fieldId}`;
     setExtraSaving((s) => ({ ...s, [key]: true }));
     try {
+      if (!(await ensureEditable())) return;
       await IHCService.upsertExtraValue({
         surgical_specimen_id: specimenId,
         field_id: fieldId,
@@ -453,8 +461,8 @@ const IHCResultPanel: React.FC<IHCResultPanelProps> = ({
             : item
         )
       );
-    } catch {
-      message.error("Failed to save IHC extra field value");
+    } catch (err) {
+      message.error(getErrorDetail(err) || "Failed to save IHC extra field value");
     } finally {
       setExtraSaving((s) => ({ ...s, [key]: false }));
     }

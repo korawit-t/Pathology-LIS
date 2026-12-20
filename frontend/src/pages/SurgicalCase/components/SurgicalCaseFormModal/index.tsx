@@ -220,7 +220,7 @@ const SurgicalCaseFormModal: React.FC<SurgicalCaseFormModalProps> = ({
         hn: record.hn || undefined,
         vn: record.vn || undefined,
         an: record.an || undefined,
-        hospital_id: matchedHospitalId,
+        hospital_id: matchedHospitalId ?? form.getFieldValue("hospital_id"),
         department_id: matchedDepartmentId,
         clinician_name: record.doctor || undefined,
         collect_at: collectAt?.isValid() ? collectAt : undefined,
