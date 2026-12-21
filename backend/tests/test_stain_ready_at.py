@@ -69,7 +69,9 @@ class TestOutlab:
         user, _ = admin_user
         stain = make_block_stain(db, _block(db, user.id).id, _ihc(db).id)
         run = stain_crud.create_outlab_run(db, OutlabRunCreate(destination_lab="Lab", stain_ids=[stain.id]), user.id)
-        stain_crud.receive_outlab_run(db, run.id, user.id)
+        # Set by hand on the stain screen; a received run can't be deleted at all.
+        stain_crud.update_stain(db, stain.id, StainUpdate(status="stained"), user.id)
+        assert _fresh(db, stain).ready_at is not None
 
         stain_crud.delete_outlab_run(db, run.id)
 

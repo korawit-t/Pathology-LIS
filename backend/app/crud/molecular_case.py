@@ -21,6 +21,7 @@ from app.utils.file_handler import validate_and_sanitize
 from app.utils.release_guard import assert_not_cancelled
 from app.utils.storage_paths import file_uri, find_for_report, resolve_stored_file
 from app.utils.time import local_now
+from app.utils.number_lock import lock_number_series
 from app.crud.organization import resolve_lab_header
 from app.crud.system_setting import get_settings as get_system_settings
 from app.crud.surgical_report_builder import (
@@ -132,12 +133,12 @@ def _get_next_molecular_accession_no(db: Session) -> str:
     letter = (settings.molecular_accession_prefix or "M") if settings else "M"
     prefix = f"{letter}{current_year_short}-"
 
-    # ป้องกันเลขซ้ำหากมีการสั่งพร้อมกัน
+    # กันเลขซ้ำเมื่อกด Save พร้อมกัน: คนที่สองรอจนเคสแรก commit แล้วค่อยอ่านเลขล่าสุด
+    lock_number_series(db, prefix)
     last_case = (
         db.query(MolecularCase.accession_no)
         .filter(MolecularCase.accession_no.like(f"{prefix}%"))
         .order_by(MolecularCase.accession_no.desc())
-        .with_for_update()
         .first()
     )
 

@@ -10,6 +10,7 @@ from app.models.surgical_block import SurgicalBlock
 from app.models.surgical_specimen import SurgicalSpecimen
 from app.models.surgical_case import SurgicalCase
 from app.models.anatomical_pathology_test import AnatomicalPathologyTest
+from app.enums.case_states import SURGICAL_CONTENT_LOCKED
 from app.utils.block_workflow import assert_blocks_ready
 
 
@@ -83,10 +84,12 @@ def _sync_case_status_from_he_stains(db: Session, stain_ids: list[int]) -> None:
         ).count()
 
         if total_he > 0 and total_he == done_he:
-            db.query(SurgicalCase).filter(SurgicalCase.id == case_id).update(
-                {"is_slide_prepped": True, "status": "stained"},
-                synchronize_session=False,
-            )
+            # The milestone is recorded whatever the case's status. A case that
+            # is closed or waiting for the approver keeps its status: staining
+            # that is only entered afterwards must not open it again.
+            case.is_slide_prepped = True
+            if case.status not in SURGICAL_CONTENT_LOCKED:
+                case.status = "stained"
 
 
 def get_run_details(db: Session, run_id: int):

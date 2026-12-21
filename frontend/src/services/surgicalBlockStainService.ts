@@ -20,6 +20,8 @@ export interface OutlabRunDetail {
   accession_no?: string | null;
   hn?: string | null;
   patient_name?: string | null;
+  /** hospital the case came from: an HN is only valid inside it */
+  hospital_id?: number | null;
   /** null for a non-gyne slide: it has no block */
   block_id?: number | null;
   block_code?: string | null;
@@ -240,9 +242,12 @@ const SurgicalBlockStainService = {
   /**
    * Not-yet-HosXP-keyed outlab items grouped by HN, in one backend query —
    * used by TodayPatientsTab instead of fetching all runs + an N+1
-   * per-accession case-search loop.
+   * per-accession case-search loop. The key is only unique (two hospitals can
+   * share an HN): read the HN from the entry.
    */
   getPendingOutlabByHn: async (): Promise<Record<string, {
+    hn: string;
+    hospital_name: string | null;
     patient_name: string;
     items: {
       id: number;

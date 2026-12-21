@@ -6,6 +6,7 @@ import uuid
 
 import pytest
 
+from app.models.surgical_block import SurgicalBlock
 from tests.factories import (
     make_signable_case,
     make_block,
@@ -32,10 +33,16 @@ class TestCrudWiring:
         created = pathologist_client.post("/surgical-blocks", json={"specimen_id": specimen.id, "block_no": 1}).json()
         assert created["block_no"] == 1
 
-        updated = pathologist_client.put(f"/surgical-blocks/{created['id']}", json={"status": "embedded"})
+        # A block's stage follows the bench work; it isn't a field to edit.
+        updated = pathologist_client.put(
+            f"/surgical-blocks/{created['id']}",
+            json={"status": "embedded", "block_no": 9, "tissue_description": "Skin"},
+        )
         assert updated.status_code == 200
-        assert updated.json()["status"] == "embedded"
+        assert (updated.json()["status"], updated.json()["block_no"]) == (created["status"], 1)
 
+        db.query(SurgicalBlock).filter(SurgicalBlock.id == created["id"]).update({"status": "embedded"})
+        db.commit()
         # Past grossing a block is no longer deletable (see TestDeleteGuard)
         refused = pathologist_client.delete(f"/surgical-blocks/{created['id']}")
         assert refused.status_code == 400

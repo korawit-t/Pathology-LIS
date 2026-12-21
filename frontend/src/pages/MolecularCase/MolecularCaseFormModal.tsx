@@ -195,7 +195,7 @@ const MolecularCaseFormModal: React.FC<MolecularCaseFormModalProps> = ({ open, e
         hn: record.hn || undefined,
         an: record.an || undefined,
         vn: record.vn || undefined,
-        hospital_id: matchedHospitalId,
+        hospital_id: matchedHospitalId ?? form.getFieldValue("hospital_id"),
         department_id: matchedDepartmentId,
         medical_scheme_id: matchedSchemeId,
         clinician_name: record.doctor || undefined,

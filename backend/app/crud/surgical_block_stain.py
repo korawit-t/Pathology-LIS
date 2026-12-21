@@ -1,3 +1,6 @@
+from typing import Optional
+
+from fastapi import HTTPException
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, or_
 from app.models.surgical_block_stain import (
@@ -21,15 +24,21 @@ from app.models.nongyne_cyto_case import NongyneCytologyCase
 from app.utils.block_workflow import stage_filter
 from app.utils.stain_filters import is_keyable_stain, is_not_he_base_test
 from app.enums.case_states import (
+    SURGICAL_CONTENT_LOCKED,
     SURGICAL_STAIN_HOLDS,
-    SURGICAL_TERMINAL,
     surgical_at_or_past,
 )
 from app.utils.patient_name import full_patient_name
+from app.utils.slide_undo_guard import (
+    outlab_run_delete_refusal,
+    stain_order_delete_refusal,
+    staining_run_delete_refusal,
+)
 from app.utils.time import local_now
 from app.schemas.surgical_block_stain import OutlabRunCreate
 from app.crud import stain_signoff
 from app.crud.stain_signoff import track_ready
+from app.services.his_hospital import get_his_hospital_id
 
 
 def _signoff_stains_query(db: Session, case_id: int, *entities):
@@ -151,9 +160,10 @@ def count_unkeyed_internal_stains(db: Session) -> int:
 
 
 def _update_case_status_from_block_stains(db: Session, case_id: int) -> None:
-    """Re-derive case status from remaining pending non-HE block stains."""
+    """Re-derive case status from remaining pending non-HE block stains.
+    A case that is closed or waiting for the approver keeps its status."""
     case = db.get(SurgicalCase, case_id)
-    if not case or case.status in SURGICAL_TERMINAL:
+    if not case or case.status in SURGICAL_CONTENT_LOCKED:
         return
 
     rows = (
@@ -210,7 +220,7 @@ def create_stain(db: Session, obj_in: StainCreate, registrar_id: int | None = No
                     # (ดู surgical_specimen_ap_test_service.create_specimen_test)
                     if (
                         case
-                        and case.status not in SURGICAL_TERMINAL
+                        and case.status not in SURGICAL_CONTENT_LOCKED
                         and surgical_at_or_past(case.status, "stained")
                     ):
                         if ap_test.category == "IHC":
@@ -312,6 +322,9 @@ def delete_stain(db: Session, stain_id: int, actor_id: int | None = None) -> boo
             f"Cannot delete: linked Molecular case {blocking_case.accession_no} has "
             "already been reported. Cancel that case explicitly first."
         )
+    refusal = stain_order_delete_refusal(db, db_obj)
+    if refusal:
+        raise ValueError(refusal)
 
     try:
         block = db.get(SurgicalBlock, db_obj.block_id)
@@ -390,6 +403,9 @@ def get_stains_tree(
         .join(SurgicalSpecimen)
         .join(SurgicalCase)
         .filter(stage_filter(db, "staining"))
+        # Nothing more is stained on a cancelled case. Signed-out ones stay:
+        # slides can still be pending for an addendum.
+        .filter(SurgicalCase.status.is_distinct_from("cancelled"))
         # 🚩 2. โหลดความสัมพันธ์ของ 'test' (Master Data) เพิ่มเข้ามาด้วย
         .options(
             joinedload(SurgicalBlockStain.block)
@@ -569,6 +585,12 @@ def delete_staining_run(db: Session, run_id: int) -> bool:
     if not db_run:
         return False
 
+    refusal = staining_run_delete_refusal(
+        db, [d.stain_order for d in db_run.details if d.stain_order]
+    )
+    if refusal:
+        raise HTTPException(status_code=409, detail=refusal)
+
     try:
         # 2. Rollback สถานะของ Stain Orders แต่ละอันใน Run
         for detail in db_run.details:
@@ -629,9 +651,42 @@ def get_unkeyed_outlab_by_hn(db: Session) -> dict:
     replacing an earlier client-side N+1 loop over /surgical-cases?search=)
     and the scheduled_notifications worker, so both agree on what counts as
     "pending". Returns:
-    {hn: {"patient_name": str, "items": [{"id", "accession_no", "block_code",
-    "stain_name", "destination_lab"}, ...]}}.
+    {key: {"hn": str, "hospital_name": str | None, "patient_name": str,
+    "items": [{"id", "accession_no", "block_code", "stain_name",
+    "destination_lab"}, ...]}}.
+
+    Both callers match the HN against the HIS, so cases known to belong to
+    another hospital are left out. When the HIS's hospital isn't known every
+    hospital's cases are listed, each hospital's patient on their own even if
+    the HN is the same: `key` is the HN, plus the hospital for the second one.
     """
+    his_hospital_id = get_his_hospital_id(db)
+    by_hn: dict = {}
+    keys: dict = {}
+
+    def entry_for(case) -> Optional[dict]:
+        hn = (case.hn or "").strip()
+        if not hn:
+            return None
+        if his_hospital_id is not None and case.hospital_id not in (None, his_hospital_id):
+            return None
+        patient_name = full_patient_name(case.patient, default="-")
+        group = (hn, case.hospital_id)
+        if group not in keys:
+            keys[group] = hn if hn not in by_hn else f"{hn}#{case.hospital_id or 0}"
+            by_hn[keys[group]] = {
+                "hn": hn,
+                "hospital_name": case.hospital.name if case.hospital else None,
+                "patient_name": patient_name,
+                "items": [],
+            }
+        entry = by_hn[keys[group]]
+        # Same hospital and HN but another name: one of them was keyed with a
+        # wrong HN. Show both rather than file it under the first.
+        if patient_name not in entry["patient_name"].split(" / "):
+            entry["patient_name"] += f" / {patient_name}"
+        return entry
+
     details = (
         db.query(SurgicalOutlabRunDetail)
         .options(
@@ -641,26 +696,25 @@ def get_unkeyed_outlab_by_hn(db: Session) -> dict:
             .joinedload(SurgicalBlockStain.block)
             .joinedload(SurgicalBlock.specimen)
             .joinedload(SurgicalSpecimen.case)
-            .joinedload(SurgicalCase.patient)
-            .joinedload(Patient.title),
+            .options(
+                joinedload(SurgicalCase.patient).joinedload(Patient.title),
+                joinedload(SurgicalCase.hospital),
+            ),
             joinedload(SurgicalOutlabRunDetail.outlab_run),
         )
         .filter(SurgicalOutlabRunDetail.is_hosxp_keyed.is_(False))
+        .order_by(SurgicalOutlabRunDetail.id)
         .all()
     )
 
-    by_hn: dict = {}
     for detail in details:
         stain = detail.stain_order
         if not stain or not stain.block or not stain.block.specimen or not stain.block.specimen.case:
             continue
         case = stain.block.specimen.case
-        hn = case.hn
-        if not hn:
+        entry = entry_for(case)
+        if entry is None:
             continue
-        patient_name = full_patient_name(case.patient, default="-")
-
-        entry = by_hn.setdefault(hn, {"patient_name": patient_name, "items": []})
         entry["items"].append({
             "id": detail.id,
             "case_type": "surgical",
@@ -677,24 +731,25 @@ def get_unkeyed_outlab_by_hn(db: Session) -> dict:
             .joinedload(NongyneCytologyStain.test),
             joinedload(SurgicalOutlabRunDetail.nongyne_stain_order)
             .joinedload(NongyneCytologyStain.case)
-            .joinedload(NongyneCytologyCase.patient)
-            .joinedload(Patient.title),
+            .options(
+                joinedload(NongyneCytologyCase.patient).joinedload(Patient.title),
+                joinedload(NongyneCytologyCase.hospital),
+            ),
             joinedload(SurgicalOutlabRunDetail.outlab_run),
         )
         .filter(
             SurgicalOutlabRunDetail.nongyne_stain_id.isnot(None),
             SurgicalOutlabRunDetail.is_hosxp_keyed.is_(False),
         )
+        .order_by(SurgicalOutlabRunDetail.id)
         .all()
     )
     for detail in nongyne_details:
         stain = detail.nongyne_stain_order
         case = stain.case if stain else None
-        if not case or not case.hn:
+        entry = entry_for(case) if case else None
+        if entry is None:
             continue
-        entry = by_hn.setdefault(
-            case.hn, {"patient_name": full_patient_name(case.patient, default="-"), "items": []}
-        )
         entry["items"].append({
             "id": detail.id,
             "case_type": "nongyne",
@@ -745,6 +800,7 @@ def get_outlab_runs(db: Session, skip: int = 0, limit: int = 100):
             block_code = None
             stain_dict = None
             hn = None
+            hospital_id = None
             patient_name = None
             if stain:
                 block = stain.block
@@ -755,6 +811,7 @@ def get_outlab_runs(db: Session, skip: int = 0, limit: int = 100):
                         if case:
                             accession_no = case.accession_no
                             hn = case.hn
+                            hospital_id = case.hospital_id
                             if case.patient:
                                 patient_name = full_patient_name(case.patient) or None
                     else:
@@ -794,6 +851,7 @@ def get_outlab_runs(db: Session, skip: int = 0, limit: int = 100):
                 "accession_no": accession_no,
                 "block_code": block_code,
                 "hn": hn,
+                "hospital_id": hospital_id,
                 "patient_name": patient_name,
                 "stain_order": stain_dict,
             })
@@ -855,6 +913,7 @@ def _nongyne_outlab_detail(detail) -> dict:
         "accession_no": accession_no,
         "block_code": None,
         "hn": case.hn if case else None,
+        "hospital_id": case.hospital_id if case else None,
         "patient_name": (full_patient_name(case.patient) or None) if case else None,
         "stain_order": stain_dict,
     }
@@ -973,6 +1032,10 @@ def delete_outlab_run(db: Session, run_id: int) -> bool:
     db_run = db.query(SurgicalOutlabRun).filter(SurgicalOutlabRun.id == run_id).first()
     if not db_run:
         return False
+
+    refusal = outlab_run_delete_refusal(db_run.details)
+    if refusal:
+        raise HTTPException(status_code=409, detail=refusal)
 
     try:
         # เปลี่ยนสถานะกลับเป็น pending สำหรับ stain orders เดิม

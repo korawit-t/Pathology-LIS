@@ -52,6 +52,7 @@ function normalize(raw: Partial<HisInfo>): HisInfo {
     his_type: raw.his_type ?? "",
     display_name: raw.display_name?.trim() || "HIS",
     features,
+    hospital_id: raw.hospital_id ?? null,
   };
 }
 

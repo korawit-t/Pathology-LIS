@@ -50,6 +50,7 @@ import NongyneStainOrderPage, {
   NongyneStainOrderCaseInfo,
   isNongyneOrderableTest,
 } from "./NongyneStainOrderPage";
+import { getErrorDetail } from "../../../utils/errorHandler";
 
 const { Text } = Typography;
 
@@ -335,8 +336,8 @@ const NongyneIHCResultPanel: React.FC<NongyneIHCResultPanelProps> = ({
       setPanel((prev) =>
         prev.map((item) => (item.ap_test_id === apTestId ? { ...item, result: saved } : item))
       );
-    } catch {
-      message.error("Failed to save IHC result");
+    } catch (err) {
+      message.error(getErrorDetail(err) || "Failed to save IHC result");
     } finally {
       setSaving((s) => ({ ...s, [apTestId]: false }));
     }

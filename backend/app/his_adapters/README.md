@@ -34,6 +34,10 @@ HIS_TYPE=hosxp
 # (default: "HOSxP" for hosxp, "HIS" for custom)
 HIS_DISPLAY_NAME=
 
+# The hospital (its ID on Master Data > Hospitals) this HIS belongs to. Required when
+# the LIS serves more than one hospital: an HN is only valid inside its own.
+HIS_HOSPITAL_ID=
+
 # Connection URL to the HIS database (any SQLAlchemy URL whose driver is installed)
 HIS_DATABASE_URL=mysql+pymysql://user:password@host:3306/dbname?charset=utf8
 ```

@@ -14,6 +14,7 @@ from app.schemas.nongyne_cyto_case import NongyneCytologyCaseCreate, NongyneCyto
 from app.crud import cyto_path_correlation as cyto_path_qc
 from app.crud.nongyne_diagnosis import verify_signers_on_save
 from app.utils.case_patch_guard import take_status
+from app.utils.number_lock import lock_number_series
 
 
 def _get_next_nongyne_accession_no(db: Session) -> str:
@@ -23,12 +24,12 @@ def _get_next_nongyne_accession_no(db: Session) -> str:
     letter = (settings.nongyne_accession_prefix or "N") if settings else "N"
     prefix = f"{letter}{current_year_short}-"
 
-    # ใช้ with_for_update() เพื่อป้องกันเลขซ้ำหากมีการกด Save พร้อมกัน
+    # กันเลขซ้ำเมื่อกด Save พร้อมกัน: คนที่สองรอจนเคสแรก commit แล้วค่อยอ่านเลขล่าสุด
+    lock_number_series(db, prefix)
     last_case = (
         db.query(NongyneCytologyCase.accession_no)
         .filter(NongyneCytologyCase.accession_no.like(f"{prefix}%"))
         .order_by(NongyneCytologyCase.accession_no.desc())
-        .with_for_update()
         .first()
     )
 

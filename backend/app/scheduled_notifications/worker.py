@@ -102,13 +102,15 @@ async def _check_outlab_pending_visit_today(rule, channels: List[NotificationCha
     # Only these patients matter, so the HN filter goes into the SQL rather
     # than pulling every HN that visited today back for a client-side
     # intersection.
-    visiting_hns = await asyncio.to_thread(_load_visiting_hns, list(by_hn.keys()))
+    visiting_hns = await asyncio.to_thread(_load_visiting_hns, sorted({info["hn"] for info in by_hn.values()}))
 
     now_dt = local_now()
     today_iso = now_dt.date().isoformat()
     breaches = [
         {
-            "hn": hn,
+            # by_hn's key: the HN, or HN + hospital when two hospitals share it
+            "key": key,
+            "hn": info["hn"],
             "name": info["patient_name"],
             "pending_count": str(len(info["items"])),
             "case_id": ", ".join(sorted({
@@ -119,8 +121,8 @@ async def _check_outlab_pending_visit_today(rule, channels: List[NotificationCha
                 for item in info["items"]
             ),
         }
-        for hn, info in by_hn.items()
-        if hn in visiting_hns
+        for key, info in by_hn.items()
+        if info["hn"] in visiting_hns
     ]
 
     if not breaches:
@@ -130,7 +132,7 @@ async def _check_outlab_pending_visit_today(rule, channels: List[NotificationCha
     db = SessionLocal()
     try:
         for breach in breaches:
-            target_key = f"{breach['hn']}:{today_iso}"
+            target_key = f"{breach['key']}:{today_iso}"
             already_notified = (
                 db.query(ScheduledNotificationState)
                 .filter(

@@ -11,6 +11,7 @@
 """
 
 from fastapi import HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.enums.case_states import (
@@ -23,15 +24,17 @@ from app.models.gyne_cyto_case import GyneCytologyCase
 from app.models.gyne_cyto_report import GyneCytoReport
 from app.models.nongyne_cyto_case import NongyneCytologyCase
 from app.models.nongyne_cyto_report import NongyneCytoReport
+from app.models.nongyne_diagnosis import NongyneDiagnosis
+from app.models.nongyne_ihc_result import NongyneIHCResult
 from app.models.surgical_case import SurgicalCase
 from app.models.surgical_diagnosis import SurgicalDiagnosis
 from app.models.surgical_report import SurgicalReport
 from app.models.surgical_specimen import SurgicalSpecimen
 
 _DETAIL = (
-    "Case is locked (status: {status}). Images cannot be added, replaced, "
-    "edited, or removed once the report has been signed out, published, "
-    "cancelled, or sent for approval."
+    "Case is locked (status: {status}). Images and IHC results cannot be "
+    "added, replaced, edited, or removed once the report has been signed out, "
+    "published, cancelled, or sent for approval."
 )
 
 
@@ -133,6 +136,55 @@ def assert_gyne_case_id_unlocked(db: Session, case_id: int) -> None:
 def assert_nongyne_case_id_unlocked(db: Session, case_id: int) -> None:
     """สำหรับ endpoint ที่มีแต่ image row อยู่ในมือ ยังไม่ได้ดึงเคส."""
     assert_nongyne_case_unlocked(db.get(NongyneCytologyCase, case_id))
+
+
+def assert_nongyne_ihc_result_unlocked(
+    db: Session, case_id: int, result: NongyneIHCResult | None
+) -> None:
+    """
+    ผล IHC ที่ออกไปกับรายงานแล้วแก้ไม่ได้ — ``result`` คือผลที่มีอยู่ของ marker นั้น
+
+    หลวมกว่า :func:`assert_nongyne_case_unlocked` เมื่อเคส ``published``:
+
+    * มี diagnosis ที่เป็น draft ซึ่งสร้างหลังรายงานฉบับล่าสุดออก = กำลังทำ addendum
+      → แก้ได้ (แบบ surgical) draft ที่เก่ากว่านั้นไม่นับ: หน้า non-gyne เคยสร้าง draft
+      ใหม่ทุกครั้งที่กดบันทึก แถวก่อนหน้าจึงค้างเป็น draft อยู่แม้เซ็นออกไปแล้ว
+    * marker ที่ยังไม่มีผลตอนออกรายงาน หรือผลที่เพิ่งลงหลังออกรายงาน → แก้ได้
+      เคสที่ออกผลไปก่อนแล้ว IHC กลับมาทีหลังลงผลก่อนบันทึก draft ของ addendum
+      และโหมดแก้ผลของหน้า non-gyne เป็น state ในเบราว์เซอร์ล้วน ๆ server จึงไม่รู้
+    """
+    case = db.get(NongyneCytologyCase, case_id)
+    if case is None or not is_content_locked(case.status, "nongyne"):
+        return
+    if case.status not in NONGYNE_SIGNED:
+        raise _locked(case.status)
+
+    # 0 % เป็นผลจริง ไม่ใช่ช่องว่าง
+    if result is None or not (
+        result.selected_option or result.numeric_value is not None or result.note
+    ):
+        return
+    published_at = (
+        db.query(func.max(NongyneCytoReport.published_at))
+        .filter(NongyneCytoReport.case_id == case_id, NongyneCytoReport.status == "published")
+        .scalar()
+    )
+    open_draft = db.query(NongyneDiagnosis.id).filter(
+        NongyneDiagnosis.case_id == case_id, NongyneDiagnosis.status == "draft"
+    )
+    if published_at is not None:
+        open_draft = open_draft.filter(NongyneDiagnosis.created_at > published_at)
+    if open_draft.first() is not None:
+        return
+    if published_at and result.updated_at and result.updated_at > published_at:
+        return
+    raise HTTPException(
+        status_code=423,
+        detail=(
+            "This IHC result went out with the published report. Save the addendum "
+            "draft first, then change the result."
+        ),
+    )
 
 
 # ชนิดเคส → (model ของเคส, model ของรายงาน, สถานะที่แปลว่าผลออกไปแล้ว)

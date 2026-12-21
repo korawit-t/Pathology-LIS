@@ -26,7 +26,9 @@ from app.schemas.organization import (
 
 # --- Hospital CRUD ---
 def get_hospitals(db: Session):
-    return db.query(Hospital).all()
+    # Without an order Postgres moves a row to the end when it is updated, so
+    # whatever a screen takes as "the first hospital" would change by itself.
+    return db.query(Hospital).order_by(Hospital.id).all()
 
 
 def create_hospital(db: Session, hospital: HospitalCreate):

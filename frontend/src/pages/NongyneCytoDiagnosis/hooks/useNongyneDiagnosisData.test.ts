@@ -341,6 +341,39 @@ describe("useNongyneDiagnosisData", () => {
         (NongyneDiagnosisService.create as ReturnType<typeof vi.fn>).mock.calls[0][0],
       ).not.toHaveProperty("signers");
     });
+
+    it.each([
+      ["the first entry", false],
+      ["an addendum", true],
+    ])("saves %s once however many times it is saved", async (_, isAddendumMode) => {
+      // Preview PDF, Save Draft and Sign-off each save; every one of them used
+      // to add another row, and the earlier ones stayed drafts for good.
+      const signed = { id: 900, case_id: 400, status: "signed", diagnosis_order: 1, entry_type: "Initial" };
+      (NongyneDiagnosisService.create as ReturnType<typeof vi.fn>).mockResolvedValue({
+        id: 901,
+        case_id: 400,
+        status: "draft",
+      });
+      const form = makeForm();
+      const { result } = renderHook(() => useNongyneDiagnosisData("400", form));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      const opts = { isAddendumMode, prevDiagnosis: isAddendumMode ? (signed as never) : null };
+
+      const creates: boolean[] = [];
+      for (let i = 0; i < 3; i += 1) {
+        await act(async () => {
+          creates.push((await result.current.saveDraft(values, opts)).isCreate);
+        });
+      }
+
+      expect(creates).toEqual([true, false, false]);
+      expect(NongyneDiagnosisService.create).toHaveBeenCalledTimes(1);
+      expect(NongyneDiagnosisService.update).toHaveBeenCalledTimes(2);
+      expect(NongyneDiagnosisService.update).toHaveBeenCalledWith(
+        901,
+        expect.objectContaining({ diagnosis: "Malignant cells present." }),
+      );
+    });
   });
 
   describe("finalize", () => {

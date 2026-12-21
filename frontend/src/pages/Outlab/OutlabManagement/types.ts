@@ -78,6 +78,7 @@ export interface TodayPatientItem {
 export interface TodayPatientRow {
   key: string;
   hn: string;
+  hospital_name?: string | null;
   patient_name: string;
   items: TodayPatientItem[];
 }

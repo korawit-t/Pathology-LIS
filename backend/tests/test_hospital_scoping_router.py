@@ -584,12 +584,12 @@ class TestCaseListHospitalIdFilterScoping:
 
         _login(client, path_user.username, path_pwd)
 
-        r = client.get("/surgical-cases", params={"limit": 200})
-
-        assert r.status_code == 200
-        ids = {c["id"] for c in r.json()["items"]}
-        assert case_a.id in ids
-        assert case_b.id in ids
+        # Searched for, not looked up in one page: the earlier tests of a full
+        # run leave more cases behind than a page holds.
+        for case in (case_a, case_b):
+            r = client.get("/surgical-cases", params={"search": case.accession_no})
+            assert r.status_code == 200
+            assert [c["id"] for c in r.json()["items"]] == [case.id]
 
 
 class TestAdditionalSectionsNowRequiresGrossRole:

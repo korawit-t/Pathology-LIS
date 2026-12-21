@@ -7,6 +7,7 @@ itself is always mocked — it talks to an external hospital MySQL server.
 
 from unittest.mock import AsyncMock, patch
 
+import app.his_adapters as his_adapters
 from app.crud.notification_channel import create_channel
 from app.routers.critical_notification_log import _augment_template, _lookup_specimen
 from app.schemas.notification_channel import NotificationChannelCreate
@@ -256,9 +257,12 @@ class TestRouterWiring:
             NotificationChannelCreate(platform="line", name="Ch", credentials={"token": "x"}),
         )
 
-    def test_malignancy_alert_carries_the_appointment_block(self, db, pathologist_client, admin_user):
+    def test_malignancy_alert_carries_the_appointment_block(
+        self, db, pathologist_client, admin_user, monkeypatch
+    ):
         registrar, _ = admin_user
         case, _ = make_signable_case(db, registrar_id=registrar.id)
+        monkeypatch.setattr(his_adapters, "HIS_HOSPITAL_ID", str(case.hospital_id))
         channel = self._channel(db)
 
         with patch(

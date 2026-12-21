@@ -85,6 +85,7 @@ const OutlabManagement: React.FC = () => {
           refreshTrigger={sentTrigger}
           hisName={hisName}
           appointmentsAvailable={hisInfo?.features.appointments !== false}
+          hisHospitalId={hisInfo?.hospital_id}
         />
       ),
     },

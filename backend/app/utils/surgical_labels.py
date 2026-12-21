@@ -30,7 +30,7 @@ the letters, and renaming a block under them would point at the wrong tissue.
 
 from typing import Iterable, Optional
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 SCHEME_LETTER_NUMBER = "letter_number"
@@ -196,7 +196,8 @@ def case_labels_fixed(db: Session, case_id: int) -> bool:
         db.query(SurgicalBlockStain.id)
         .filter(
             SurgicalBlockStain.block_id.in_(case_blocks.subquery().select()),
-            SurgicalBlockStain.is_printed.is_(True),
+            # printed_at stays when undoing a staining run clears is_printed
+            or_(SurgicalBlockStain.is_printed.is_(True), SurgicalBlockStain.printed_at.isnot(None)),
         )
         .first()
         is not None

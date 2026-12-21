@@ -131,6 +131,7 @@ credentials. docker compose reads it by itself; the dev override doesn't need it
 | `COOKIE_DOMAIN` | Only when frontend/backend are on different subdomains of one custom domain (e.g. `.yourdomain.com`). Leave blank otherwise. |
 | `HIS_TYPE` | `hosxp`, `custom` (any other HIS, via your own SQL files — see [backend/app/his_adapters/README.md](./backend/app/his_adapters/README.md)), or leave blank to disable HIS |
 | `HIS_DISPLAY_NAME` | Optional. The name of your HIS program as staff know it (e.g. `SSB`, `Hospital OS`) — shown on the HIS button and search screen. Defaults to `HOSxP` for `hosxp` and `HIS` for `custom`. |
+| `HIS_HOSPITAL_ID` | Required when the LIS serves more than one hospital: the ID (Master Data > Hospitals) of the hospital the HIS belongs to. HIS imports fill in that hospital, and HNs are looked up in the HIS only for its patients. |
 | `HIS_DATABASE_URL` | HIS database connection string (if using HIS integration). Any SQLAlchemy URL works once its driver is installed. |
 
 > ⚠️ **Docker: write a `$` in `backend/.env` as `$$`.** docker compose reads

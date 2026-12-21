@@ -25,10 +25,12 @@ class SurgicalBlockCreate(SurgicalBlockBase):
 
 
 class SurgicalBlockUpdate(BaseModel):
-    block_no: Optional[int] = None
+    """What the Gross page edits on a block. No `status` or `block_no`: a block
+    moves through the pipeline by embedding, sectioning and storage, its number
+    is on the cassette, and both decide whether it may still be deleted."""
+
     is_decal: Optional[bool] = None
     is_fixing: Optional[bool] = None
-    status: Optional[str] = None
     fix_start_at: Optional[datetime] = None
     fix_start_by_id: Optional[int] = None
     fix_end_at: Optional[datetime] = None

@@ -25,6 +25,7 @@ import { OutlabRunPrint } from "./OutlabRunPrint";
 import SystemSettingService from "../../../services/systemSettingService";
 import PageContainer from "../../../components/Layout/PageContainer";
 import logger from "../../../utils/logger";
+import { getErrorDetail } from "../../../utils/errorHandler";
 
 const { Text, Title } = Typography;
 
@@ -74,7 +75,7 @@ const OutlabStainRunList = () => {
       fetchRuns();
     } catch (error) {
       logger.error("Delete error:", error);
-      message.error("Failed to delete outlab run");
+      message.error(getErrorDetail(error) || "Failed to delete outlab run");
     }
   };
 

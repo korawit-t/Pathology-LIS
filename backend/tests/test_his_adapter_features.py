@@ -67,6 +67,7 @@ class TestHisInfo:
 
     def test_hosxp_reports_name_and_all_features(self, pathologist_client, monkeypatch):
         _connect(monkeypatch, "hosxp")
+        monkeypatch.setattr(his_adapters, "HIS_HOSPITAL_ID", "0")  # no such hospital
         body = pathologist_client.get("/his/info").json()
         assert body == {
             "configured": True,
@@ -78,6 +79,7 @@ class TestHisInfo:
                 "visits_today": True,
                 "admission": True,
             },
+            "hospital_id": None,
         }
 
     def test_display_name_override(self, pathologist_client, monkeypatch, sql_dir):

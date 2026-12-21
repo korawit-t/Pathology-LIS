@@ -106,7 +106,7 @@ class TestQueues:
 
 
 class TestOutlabRun:
-    def test_send_receive_and_delete_a_mixed_run(self, db, admin_user, admin_client):
+    def test_send_and_receive_a_mixed_run(self, db, admin_user, admin_client):
         registrar, _ = admin_user
         test = _ihc(db)
         s_case, s_stain = _surgical_stain(db, registrar.id, test)
@@ -151,8 +151,28 @@ class TestOutlabRun:
         assert back.status == "stained" and back.ready_at is not None
         assert _fresh(db, SurgicalBlockStain, s_stain.id).status == "sent"
 
-        # Deleting the run puts every slide back in the queue.
+        # A slide of it is back from the lab: the run is no longer undoable.
+        r = admin_client.delete(f"{RUNS}/{run_id}")
+        assert r.status_code == 409
+        assert "already been received" in r.json()["detail"]
+        kept = _fresh(db, NongyneCytologyStain, n_stain.id)
+        assert kept.status == "stained" and kept.ready_at is not None
+
+    def test_deleting_a_run_still_out_puts_every_slide_back_in_the_queue(
+        self, db, admin_user, admin_client
+    ):
+        registrar, _ = admin_user
+        test = _ihc(db)
+        _, s_stain = _surgical_stain(db, registrar.id, test)
+        n_stain = _nongyne_stain(db, _nongyne_case(db, registrar.id), test)
+        run_id = admin_client.post(RUNS, json={
+            "destination_lab": "Reference Lab",
+            "stain_ids": [s_stain.id],
+            "nongyne_stain_ids": [n_stain.id],
+        }).json()["id"]
+
         assert admin_client.delete(f"{RUNS}/{run_id}").status_code == 200
+
         n_again = _fresh(db, NongyneCytologyStain, n_stain.id)
         assert (n_again.status, n_again.ready_at) == ("pending", None)
         assert _fresh(db, SurgicalBlockStain, s_stain.id).status == "pending"

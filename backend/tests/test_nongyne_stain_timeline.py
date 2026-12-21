@@ -179,7 +179,8 @@ class TestDashboard:
         assert [m["status"] for m in open_cases[case.id]["markers"]] == [waiting.status]
 
         # Surgical view doesn't see non-gyne stains, and the route takes case_type.
-        assert case.id not in {r["case_id"] for r in get_ihc_outstanding(db, "surgical")}
+        # (By accession number: a surgical case can have the same id.)
+        assert case.accession_no not in {r.get("accession_no") for r in get_ihc_outstanding(db, "surgical")}
         r = admin_client.get(
             "/surgical-reports/ihc-tat",
             params={"start_date": "2021-10-01", "end_date": "2021-10-31", "case_type": "nongyne"},

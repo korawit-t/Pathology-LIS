@@ -60,8 +60,8 @@ export const TodayPatientsTab: React.FC<TodayPatientsTabProps> = ({ refreshTrigg
 
       // 3. Keep only patients who actually visited TODAY
       const result: TodayPatientRow[] = Object.entries(byHn)
-        .filter(([hn]) => visitingSet.has(hn))
-        .map(([hn, entry]) => ({ key: hn, hn, ...entry }));
+        .filter(([, entry]) => visitingSet.has(entry.hn))
+        .map(([key, entry]) => ({ key, ...entry }));
 
       result.sort((a, b) => a.patient_name.localeCompare(b.patient_name));
       setRows(result);
@@ -91,7 +91,7 @@ export const TodayPatientsTab: React.FC<TodayPatientsTabProps> = ({ refreshTrigg
   const handleKeyAll = async (row: TodayPatientRow) => {
     try {
       await Promise.all(row.items.map((d) => SurgicalBlockStainService.toggleHosxpKeyed(d.id, true)));
-      setRows((prev) => prev.filter((r) => r.hn !== row.hn));
+      setRows((prev) => prev.filter((r) => r.key !== row.key));
       message.success(`All ${row.items.length} items keyed for ${row.patient_name}`);
     } catch {
       message.error("Failed to update some items");
@@ -112,6 +112,13 @@ export const TodayPatientsTab: React.FC<TodayPatientsTabProps> = ({ refreshTrigg
       title: "Patient",
       dataIndex: "patient_name",
       key: "patient_name",
+    },
+    {
+      title: "Hospital",
+      dataIndex: "hospital_name",
+      key: "hospital_name",
+      width: 200,
+      render: (t) => t || "-",
     },
     {
       title: "Pending Stains",

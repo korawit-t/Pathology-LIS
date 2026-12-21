@@ -21,6 +21,7 @@ from app.crud.system_setting import get_settings as get_system_settings
 from app.crud.surgical_report_builder import get_consult_pdf_thumbnails_base64
 from app.services.pdf_service import generate_consult_cover_pdf
 from app.utils.case_patch_guard import take_status
+from app.utils.number_lock import lock_number_series
 
 try:
     from pypdf import PdfWriter
@@ -44,12 +45,12 @@ def _get_next_gyne_accession_no(db: Session) -> str:
     letter = (settings.gyne_accession_prefix or "C") if settings else "C"
     prefix = f"{letter}{current_year_short}-"
 
-    # ใช้ with_for_update() เพื่อป้องกันเลขซ้ำหากมีการกด Save พร้อมกัน
+    # กันเลขซ้ำเมื่อกด Save พร้อมกัน: คนที่สองรอจนเคสแรก commit แล้วค่อยอ่านเลขล่าสุด
+    lock_number_series(db, prefix)
     last_case = (
         db.query(GyneCytologyCase.accession_no)
         .filter(GyneCytologyCase.accession_no.like(f"{prefix}%"))
         .order_by(GyneCytologyCase.accession_no.desc())
-        .with_for_update()
         .first()
     )
 

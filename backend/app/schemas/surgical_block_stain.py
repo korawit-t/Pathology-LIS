@@ -178,6 +178,7 @@ class OutlabRunDetailResponse(BaseModel):
     block_code: Optional[str] = None
     block_id: Optional[int] = None
     hn: Optional[str] = None
+    hospital_id: Optional[int] = None
     patient_name: Optional[str] = None
     received_at: Optional[datetime] = None
     received_by_id: Optional[int] = None

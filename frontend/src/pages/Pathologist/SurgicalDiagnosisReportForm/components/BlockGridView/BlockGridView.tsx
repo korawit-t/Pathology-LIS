@@ -26,6 +26,7 @@ import SurgicalBlockStainService from "../../../../../services/surgicalBlockStai
 import StainManagementPage from "./StainManagementPage";
 import styles from "./BlockGridView.module.css";
 import logger from "../../../../../utils/logger";
+import { getErrorDetail } from "../../../../../utils/errorHandler";
 
 const { Text } = Typography;
 
@@ -456,8 +457,8 @@ const BlockGridView: React.FC<BlockGridViewProps> = ({
                                   await SurgicalBlockStainService.deleteStain(s.id);
                                   message.success(`Removed ${s.test?.name || s.stain_name}`);
                                   fetchBlocks();
-                                } catch {
-                                  message.error("Failed to remove stain.");
+                                } catch (err) {
+                                  message.error(getErrorDetail(err) || "Failed to remove stain.");
                                 }
                               }}
                             >

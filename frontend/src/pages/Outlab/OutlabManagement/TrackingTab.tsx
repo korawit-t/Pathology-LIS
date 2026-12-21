@@ -26,6 +26,7 @@ import { OutlabRunPrint } from "../OutlabStainRun/OutlabRunPrint";
 import BlockHistoryDrawer from "../../SurgicalBlock/components/BlockHistoryDrawer";
 import { useReceiveOutlabSlides } from "../../../hooks/useReceiveOutlabSlides";
 import { RunExpansionPanel } from "./components/RunExpansionPanel";
+import { getErrorDetail } from "../../../utils/errorHandler";
 
 const { Text } = Typography;
 
@@ -82,8 +83,8 @@ export const TrackingTab: React.FC<TrackingTabProps> = ({ refreshTrigger, onRece
       await SurgicalBlockStainService.deleteOutlabRun(runId);
       message.success("Outlab run cancelled — slides reverted to Pending");
       fetchRuns();
-    } catch {
-      message.error("Failed to cancel outlab run");
+    } catch (err) {
+      message.error(getErrorDetail(err) || "Failed to cancel outlab run");
     }
   };
 
