@@ -104,6 +104,8 @@ def _current_diagnosis(db: Session, case_type: str, case_id: int):
     return (
         db.query(NongyneDiagnosis)
         .filter(NongyneDiagnosis.case_id == case_id, NongyneDiagnosis.is_current.is_(True))
+        # An addendum leaves the entry before it current as well.
+        .order_by(NongyneDiagnosis.diagnosis_order.desc(), NongyneDiagnosis.created_at.desc())
         .first()
     )
 

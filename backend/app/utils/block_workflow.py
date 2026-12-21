@@ -15,7 +15,7 @@ from sqlalchemy import true
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.surgical_block import SurgicalBlock
-from app.models.system_setting import SystemSetting
+from app.crud.system_setting import get_master_settings
 
 # Pipeline order. A status outside this tuple ("consult", ...) is not a pipeline
 # stage and is never treated as "too early" — an out-lab consult rewrites every
@@ -46,7 +46,7 @@ _STEP_LABELS = {
 
 
 def is_stepped_workflow_enabled(db: Session) -> bool:
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     if settings is None:
         return True
     return bool(settings.enable_tissue_processing_workflow)

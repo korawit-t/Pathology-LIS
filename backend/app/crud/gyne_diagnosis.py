@@ -4,8 +4,10 @@ from app.models.gyne_diagnosis import GyneDiagnosis, GyneSpecimenAdequacy, GyneD
 from app.models.gyne_cyto_case import GyneCytologyCase
 from app.schemas.gyne_diagnosis import GyneDiagnosisCreate, GyneDiagnosisUpdate
 from app.utils.consult_lock import assert_consult_not_locked
+from app.utils.diagnosis_lock import closed_case_error, is_closed, split_update_of_closed_case
+from app.utils.release_guard import assert_not_cancelled
 from app.crud.gyne_qc_guard import assert_not_awaiting_qc
-from app.models.system_setting import SystemSetting
+from app.crud.system_setting import get_master_settings
 from app.utils.signatures import reconcile_signatures
 from app.utils.time import local_now
 from typing import Optional
@@ -17,12 +19,19 @@ def _verify_signers_on_save(db: Session, data: dict, on_record, actor_id: Option
     publish gate trusts these saved signatures, so they must be real."""
     if data.get("signers") is None:
         return
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     if not (settings and settings.require_all_gyne_sign):
         return
     data["signers"] = reconcile_signatures(
         data["signers"], on_record, actor_id, local_now().isoformat()
     )
+
+
+def _refuse_closed_case(db: Session, case, attempted: str, actor_id: Optional[int]) -> None:
+    """Raise for a case whose diagnosis may not change. Under QC review it is
+    the 409 every other way round that review gets, which also records the try."""
+    assert_not_awaiting_qc(db, case, attempted=attempted, user_id=actor_id)
+    raise closed_case_error(case, "Use Revise to correct it.")
 
 
 # --- Master Data CRUD ---
@@ -56,6 +65,15 @@ def create_initial_diagnosis(
 ):
     case = db.query(GyneCytologyCase).filter(GyneCytologyCase.id == diag_in.case_id).first()
     assert_consult_not_locked(case)
+    if is_closed(case, "gyne"):
+        _refuse_closed_case(db, case, "create_diagnosis", actor_id)
+    # A second one would also be "current", and which of the two the report is
+    # built from would be up to the database.
+    if get_current_diagnosis(db, diag_in.case_id):
+        raise HTTPException(
+            status_code=409,
+            detail="This case already has a diagnosis. Reload the page to see it before saving again.",
+        )
 
     data = diag_in.model_dump(mode='json')
     _verify_signers_on_save(db, data, None, actor_id)
@@ -91,6 +109,8 @@ def revise_diagnosis(
         # Revising flips the case to "revised", which would drop it out of QC
         # review before anyone gave a verdict.
         assert_not_awaiting_qc(db, case, attempted="revise_diagnosis")
+        # It would also take a cancelled case out of "cancelled".
+        assert_not_cancelled(case)
 
         # 2. ปิดสถานะของเดิม
         old_diag.is_current = False
@@ -150,8 +170,18 @@ def update_diagnosis(
     case = db.query(GyneCytologyCase).filter(GyneCytologyCase.id == db_diag.case_id).first()
     assert_consult_not_locked(case)
 
+    if not db_diag.is_current:
+        raise HTTPException(
+            status_code=409,
+            detail="This version has been replaced by a revision. Reload the page to see the current one.",
+        )
+
     update_data = diag_in.model_dump(exclude_unset=True, mode='json')
     _verify_signers_on_save(db, update_data, db_diag.signers, actor_id)
+    if is_closed(case, "gyne"):
+        update_data, refused = split_update_of_closed_case(case, db_diag, update_data)
+        if refused:
+            _refuse_closed_case(db, case, "update_diagnosis", actor_id)
     for key, value in update_data.items():
         setattr(db_diag, key, value)
         

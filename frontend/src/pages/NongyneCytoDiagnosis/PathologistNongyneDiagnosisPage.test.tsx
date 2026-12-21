@@ -314,6 +314,29 @@ describe("PathologistNongyneDiagnosisPage", () => {
     });
   });
 
+  it("signs out a returned consult without saving the signed entry again", async () => {
+    // The server refuses to change it (423), which would cancel the sign-off.
+    const saveDraft = vi.fn();
+    mockUseNongyneDiagnosisData.mockReturnValue(
+      makeHookReturn({
+        saveDraft,
+        diagnosis: { id: 55, diagnosis: "Previously signed", status: "signed" },
+        caseData: makeCaseData({
+          status: "published",
+          is_out_lab_consult: true,
+          consult_status: "processing",
+          consult_pdf_path: "/files/consult.pdf",
+        }),
+      }),
+    );
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: /Sign-off/i }));
+
+    expect(await screen.findByTestId("mock-sign-off")).toBeInTheDocument();
+    expect(saveDraft).not.toHaveBeenCalled();
+  });
+
   describe("New report (report 2 onwards)", () => {
     const REASON_PLACEHOLDER = "Explain why this report is being revised...";
     const REASON_REQUIRED = "Please specify the reason for revision.";

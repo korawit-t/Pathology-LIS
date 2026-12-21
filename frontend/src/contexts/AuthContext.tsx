@@ -11,7 +11,7 @@ import { User } from "../types/user";
 import { LoginResponse } from "../types/auth";
 import { UserRole } from "../constants/roles.constants";
 import api, { API_BASE_URL } from "../services/httpClient";
-import { clearLocalSession } from "../services/authSession";
+import { clearLocalSession, lastActivityAt, recordActivity } from "../services/authSession";
 import axios from "axios";
 import { getHomeRoute } from "../utils/hasRole";
 import SystemSettingService from "../services/systemSettingService";
@@ -20,6 +20,11 @@ import AuthService from "../services/authService";
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 const DEFAULT_WARN_DURATION_MS = 1 * 60 * 1000;
 const IDLE_EVENTS = ["mousedown", "keydown", "touchstart", "scroll"] as const;
+// The server ends a session it has not heard from for the idle timeout, and
+// writing a long report sends nothing. While someone is using the page it calls
+// the server at least this often (SESSION_IDLE_SLACK_MINUTES in routers/auth.py
+// allows for it).
+const KEEP_ALIVE_MS = 60 * 1000;
 
 interface AuthContextType {
   user: User | null;
@@ -42,6 +47,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const warnTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const idleTimeoutMs = useRef(DEFAULT_TIMEOUT_MS);
   const warnDurationMs = useRef(DEFAULT_WARN_DURATION_MS);
+  const ownActivityAt = useRef(0);
+  const keptAliveAt = useRef(0);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -58,6 +65,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
       const savedUser = localStorage.getItem("user");
       const savedRoles = localStorage.getItem("roles");
+
+      // The window was closed, or the computer slept, past the idle timeout
+      // without a logout. Whoever opens the app now need not be the same person.
+      const lastUsed = lastActivityAt();
+      if (savedUser && lastUsed && Date.now() - lastUsed >= idleTimeoutMs.current) {
+        await axios
+          .post(`${API_BASE_URL}/auth/logout`, {}, { withCredentials: true })
+          .catch(() => {});
+        clearLocalSession();
+        setLoading(false);
+        return;
+      }
 
       if (savedUser) {
         try {
@@ -144,30 +163,66 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     navigate(lastSlug === "master" ? "/login" : `/${lastSlug}`, { replace: true });
   }, [navigate]);
 
-  // Idle-logout: reset timers on any user activity.
-  const resetIdleTimers = useCallback(() => {
-    setIdleWarning(false);
+  const idleForMs = useCallback(
+    // Any tab counts: working in one must not log the others out.
+    () => Date.now() - Math.max(ownActivityAt.current, lastActivityAt()),
+    [],
+  );
+
+  // Idle-logout. Both timers look at the clock again when they fire, because
+  // another tab may have been used since they were set.
+  const startIdleTimers = useCallback(() => {
     if (idleTimer.current) clearTimeout(idleTimer.current);
     if (warnTimer.current) clearTimeout(warnTimer.current);
     const timeoutMs = idleTimeoutMs.current;
     const warnAt = Math.max(0, timeoutMs - warnDurationMs.current);
-    warnTimer.current = setTimeout(() => setIdleWarning(true), warnAt);
-    idleTimer.current = setTimeout(() => logout(), timeoutMs);
-  }, [logout]);
+    const idleMs = idleForMs();
+    setIdleWarning(idleMs >= warnAt);
+    if (idleMs < warnAt)
+      warnTimer.current = setTimeout(startIdleTimers, warnAt - idleMs);
+    idleTimer.current = setTimeout(() => {
+      if (idleForMs() >= idleTimeoutMs.current) logout();
+      else startIdleTimers();
+    }, Math.max(0, timeoutMs - idleMs));
+  }, [idleForMs, logout]);
+
+  const markActive = useCallback(() => {
+    ownActivityAt.current = Date.now();
+    recordActivity(ownActivityAt.current);
+    startIdleTimers();
+  }, [startIdleTimers]);
+
+  const handleActivity = useCallback(() => {
+    // Scrolling fires this many times a second.
+    if (Date.now() - ownActivityAt.current < 1000) return;
+    // A computer waking from sleep: its timers stood still, the clock did not.
+    if (idleForMs() >= idleTimeoutMs.current) {
+      logout();
+      return;
+    }
+    markActive();
+    if (Date.now() - keptAliveAt.current >= KEEP_ALIVE_MS) {
+      keptAliveAt.current = Date.now();
+      // Any signed-in call will do. If the access token has run out, the shared
+      // client renews the session on the way.
+      api.get("/users/me").catch(() => {});
+    }
+  }, [idleForMs, logout, markActive]);
 
   useEffect(() => {
     if (!user) return; // Only run when logged in.
 
-    resetIdleTimers();
+    markActive();
+    keptAliveAt.current = Date.now();
     IDLE_EVENTS.forEach((e) =>
-      window.addEventListener(e, resetIdleTimers, { passive: true })
+      window.addEventListener(e, handleActivity, { passive: true })
     );
     return () => {
       if (idleTimer.current) clearTimeout(idleTimer.current);
       if (warnTimer.current) clearTimeout(warnTimer.current);
-      IDLE_EVENTS.forEach((e) => window.removeEventListener(e, resetIdleTimers));
+      IDLE_EVENTS.forEach((e) => window.removeEventListener(e, handleActivity));
     };
-  }, [user, resetIdleTimers]);
+  }, [user, markActive, handleActivity]);
 
   const value = {
     user,

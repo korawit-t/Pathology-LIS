@@ -16,6 +16,7 @@ import pytest
 
 from app.crud import user_mfa as mfa_crud
 from app.dependencies.step_up import MFA_SETUP_REQUIRED_DETAIL
+from app.crud.system_setting import get_master_settings
 from app.models.system_setting import SystemSetting
 
 SETTINGS_URL = "/system-settings/update"
@@ -23,16 +24,20 @@ SETTINGS_URL = "/system-settings/update"
 
 @pytest.fixture
 def settings(db):
-    row = db.query(SystemSetting).first()
+    row = get_master_settings(db)
     if not row:
         row = SystemSetting(hospital_slug="master")
         db.add(row)
         db.commit()
     before = {
         f: getattr(row, f)
-        for f in ("mfa_enabled", "mfa_required_roles", "mfa_grace_period_days", "mfa_required_since")
+        for f in (
+            "mfa_enabled", "mfa_required_roles", "mfa_grace_period_days", "mfa_required_since",
+            "mfa_step_up_minutes",
+        )
     }
     row.mfa_enabled = True
+    row.mfa_step_up_minutes = 5  # 0, the default, switches the guard off
     row.mfa_required_roles = ["admin"]
     row.mfa_grace_period_days = 7
     row.mfa_required_since = datetime.now(timezone.utc)
@@ -40,14 +45,14 @@ def settings(db):
     yield row
 
     db.rollback()
-    restored = db.query(SystemSetting).first()
+    restored = get_master_settings(db)
     for field, value in before.items():
         setattr(restored, field, value)
     db.commit()
 
 
 def _set_anchor(db, when):
-    row = db.query(SystemSetting).first()
+    row = get_master_settings(db)
     row.mfa_required_since = when
     db.commit()
 
@@ -55,7 +60,7 @@ def _set_anchor(db, when):
 class TestTheAnchorIsStampedAutomatically:
     def test_naming_a_role_starts_the_clock(self, admin_client, db):
         db.rollback()
-        row = db.query(SystemSetting).first()
+        row = get_master_settings(db)
         if not row:
             row = SystemSetting(hospital_slug="master")
             db.add(row)
@@ -68,17 +73,17 @@ class TestTheAnchorIsStampedAutomatically:
         ).status_code == 200
 
         db.rollback()
-        assert db.query(SystemSetting).first().mfa_required_since is not None
+        assert get_master_settings(db).mfa_required_since is not None
 
     def test_the_clock_is_not_restarted_by_a_later_save(self, admin_client, db, settings):
         """Otherwise every settings save would quietly buy another week."""
         db.rollback()
-        original = db.query(SystemSetting).first().mfa_required_since
+        original = get_master_settings(db).mfa_required_since
 
         admin_client.patch(SETTINGS_URL, json={"mfa_required_roles": ["admin", "pathologist"]})
 
         db.rollback()
-        assert db.query(SystemSetting).first().mfa_required_since == original
+        assert get_master_settings(db).mfa_required_since == original
 
     def test_clearing_the_roles_clears_the_clock(self, admin_client, db, settings):
         """It should not keep running for whenever somebody switches it back on."""
@@ -87,7 +92,7 @@ class TestTheAnchorIsStampedAutomatically:
         ).status_code == 200
 
         db.rollback()
-        assert db.query(SystemSetting).first().mfa_required_since is None
+        assert get_master_settings(db).mfa_required_since is None
 
 
 class TestStatus:
@@ -116,7 +121,7 @@ class TestStatus:
 
     def test_a_zero_day_grace_is_immediate(self, db, admin_user, settings):
         db.rollback()
-        row = db.query(SystemSetting).first()
+        row = get_master_settings(db)
         row.mfa_grace_period_days = 0
         db.commit()
         user, _ = admin_user
@@ -146,7 +151,7 @@ class TestStatus:
     def test_the_master_switch_releases_everyone(self, db, admin_user, settings):
         _set_anchor(db, datetime.now(timezone.utc) - timedelta(days=30))
         db.rollback()
-        row = db.query(SystemSetting).first()
+        row = get_master_settings(db)
         row.mfa_enabled = False
         db.commit()
         user, _ = admin_user
@@ -232,7 +237,7 @@ class TestIrreversibleActionsAreClosed:
         named, so none of it applies to them."""
         _set_anchor(db, datetime.now(timezone.utc) - timedelta(days=30))
         db.rollback()
-        row = db.query(SystemSetting).first()
+        row = get_master_settings(db)
         row.mfa_required_roles = ["senior_pathologist"]
         db.commit()
 

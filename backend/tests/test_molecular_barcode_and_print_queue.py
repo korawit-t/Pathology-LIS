@@ -20,6 +20,7 @@ from pypdf import PdfReader, PdfWriter
 
 from app.crud.molecular_case import build_molecular_barcode_value
 from app.models.molecular_case import MolecularCase
+from app.crud.system_setting import get_master_settings
 from app.models.system_setting import SystemSetting
 from tests.factories import (
     make_signable_case,
@@ -425,7 +426,7 @@ class TestMolecularBarcodeLabelSheet:
 
 class TestMolecularBarcodeTypeCodeSetting:
     def test_the_configured_type_code_is_used(self, db):
-        setting = db.query(SystemSetting).first()
+        setting = get_master_settings(db)
         if not setting:
             setting = SystemSetting()
             db.add(setting)

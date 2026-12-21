@@ -27,6 +27,7 @@ from app.models.legacy_gyne_cyto_report import LegacyGyneCytoReport
 from app.models.legacy_nongyne_cyto_report import LegacyNongyneCytoReport
 from app.models.legacy_surgical_report import LegacySurgicalReport
 from app.models.surgical_case import SurgicalCase
+from app.crud.system_setting import get_master_settings
 from app.models.system_setting import SystemSetting
 from main import app
 from tests.conftest import _make_user
@@ -311,7 +312,7 @@ class TestMfaResetOfAdmins:
         # Settings rows outlive a test. Make sure no step-up or MFA enrolment
         # requirement left by another test stands between these calls and
         # the guard they are about.
-        row = db.query(SystemSetting).first()
+        row = get_master_settings(db)
         saved = (row.mfa_enabled, row.mfa_step_up_minutes) if row else None
         if row:
             row.mfa_enabled, row.mfa_step_up_minutes = False, 0

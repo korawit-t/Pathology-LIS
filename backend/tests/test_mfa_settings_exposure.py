@@ -10,6 +10,7 @@ page itself.
 
 import pytest
 
+from app.crud.system_setting import get_master_settings
 from app.models.system_setting import SystemSetting
 
 MFA_FIELDS = [
@@ -31,7 +32,7 @@ def configured(db):
     tests that disable MFA start failing with a 403, and the cause is nowhere
     near the failure.
     """
-    row = db.query(SystemSetting).first()
+    row = get_master_settings(db)
     if not row:
         row = SystemSetting(hospital_slug="master")
         db.add(row)
@@ -48,7 +49,7 @@ def configured(db):
     yield row
 
     db.rollback()
-    restored = db.query(SystemSetting).first()
+    restored = get_master_settings(db)
     for field, value in before.items():
         setattr(restored, field, value)
     db.commit()
@@ -101,7 +102,7 @@ class TestUpdating:
         assert r.status_code == 200, r.text
 
         db.rollback()
-        row = db.query(SystemSetting).first()
+        row = get_master_settings(db)
         assert row.mfa_enabled is True
         assert row.mfa_required_roles == ["admin"]
         assert row.mfa_grace_period_days == 3
@@ -114,7 +115,7 @@ class TestUpdating:
         ).status_code == 200
 
         db.rollback()
-        assert db.query(SystemSetting).first().mfa_enabled is False
+        assert get_master_settings(db).mfa_enabled is False
 
     def test_trusted_devices_can_be_disabled_entirely(self, admin_client, db, configured):
         assert admin_client.patch(
@@ -122,7 +123,7 @@ class TestUpdating:
         ).status_code == 200
 
         db.rollback()
-        assert db.query(SystemSetting).first().mfa_trusted_device_days == 0
+        assert get_master_settings(db).mfa_trusted_device_days == 0
 
 
 class TestServerTime:

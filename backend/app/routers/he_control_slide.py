@@ -49,13 +49,9 @@ def print_control_slide_sticker(
     if not slide:
         raise HTTPException(status_code=404, detail="Control slide not found")
 
-    from app.models.system_setting import SystemSetting as SystemSettingModel
+    from app.crud.system_setting import get_master_settings
 
-    master = (
-        db.query(SystemSettingModel)
-        .filter(SystemSettingModel.hospital_slug == "master")
-        .first()
-    )
+    master = get_master_settings(db)
     sticker_w = float(master.sticker_width_cm or 2.0) if master else 2.0
     sticker_h = float(master.sticker_height_cm or 2.0) if master else 2.0
     sticker_orient = (master.sticker_orientation or "portrait") if master else "portrait"

@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from app.core.security import ALGORITHM, SECRET_KEY
 from app.db.database import get_db
 from app.dependencies.auth import get_current_active_user
+from app.crud.system_setting import get_master_settings
 from app.models.system_setting import SystemSetting
 from app.models.user import User
 
@@ -70,7 +71,7 @@ def require_step_up(
     user: User = Depends(get_current_active_user),
 ) -> User:
     """Allow the request only if a factor was re-checked in the last few minutes."""
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     mfa_on = bool(settings and settings.mfa_enabled)
     if not mfa_on:
         return user

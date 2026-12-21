@@ -48,6 +48,7 @@ import NongyneCompletedCaseModal from "./components/NongyneCompletedCaseModal";
 import NongyneFinalizedResultCard from "./components/NongyneFinalizedResultCard";
 import NongyneCytologyImageCaptureModal from "./components/NongyneCytologyImageCaptureModal";
 import logger from "../../utils/logger";
+import { getErrorDetail } from "../../utils/errorHandler";
 import CytoCorrelationManager from "../../components/CytoCorrelationManager";
 import CytoPathConcordanceCard from "../../components/CytoPathConcordanceCard";
 import DiagnosticTemplateSystem from "../Pathologist/SurgicalDiagnosticTemplate/DiagnosticTemplateSystem";
@@ -241,6 +242,9 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
       consultPdfPath: caseData?.consult_pdf_path,
     });
   const isFormMode = !diagnosis || isAddendumMode || !isFinalized || isConsultEditorLocked;
+  // Signing out again to attach a consult result: the form shows the signed
+  // entry with the editor locked, so there is nothing of it to save.
+  const isSignedEntryOnScreen = !!diagnosis && isFinalized && !isAddendumMode;
 
   // Auto-show popup when entering a finalized case — suppressed while a
   // consult round is actively awaiting the pathologist's attention, so it
@@ -287,7 +291,7 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
       fetchDiagnosis(isCreate);
     } catch (err) {
       logger.error(err);
-      message.error("Failed to save.");
+      message.error(getErrorDetail(err) ?? "Failed to save.");
     } finally {
       setSubmitting(false);
     }
@@ -356,11 +360,13 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
     }
     try {
       setSubmitting(true);
-      const { isCreate } = await saveDraft(values, { isAddendumMode, prevDiagnosis });
-      // Awaited (unlike onFinish's fire-and-forget) so `diagnosis` is in
-      // state before the sign-off page opens — finalize() bails out without
-      // it, which would silently no-op a freshly created addendum.
-      await fetchDiagnosis(isCreate);
+      if (!isSignedEntryOnScreen) {
+        const { isCreate } = await saveDraft(values, { isAddendumMode, prevDiagnosis });
+        // Awaited (unlike onFinish's fire-and-forget) so `diagnosis` is in
+        // state before the sign-off page opens — finalize() bails out without
+        // it, which would silently no-op a freshly created addendum.
+        await fetchDiagnosis(isCreate);
+      }
     } catch (err) {
       logger.error(err);
       message.error("Failed to save the draft — sign-off cancelled.");
@@ -422,8 +428,8 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
   const handlePreviewPdf = async () => {
     try {
       setLoading(true);
-      const values = form.getFieldsValue();
-      await saveDraft(values, { isAddendumMode, prevDiagnosis });
+      if (!isSignedEntryOnScreen)
+        await saveDraft(form.getFieldsValue(), { isAddendumMode, prevDiagnosis });
       const blob = await NongyneDiagnosisService.previewReportPdf(
         Number(caseId),
       );

@@ -28,9 +28,9 @@ from app.utils.number_lock import lock_number_series
 
 
 def _get_next_accession_no(db: Session) -> str:
-    from app.models.system_setting import SystemSetting
+    from app.crud.system_setting import get_master_settings
     current_year_short = local_now().strftime("%y")
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     letter = (settings.surgical_accession_prefix or "S") if settings else "S"
     prefix = f"{letter}{current_year_short}-"
 
@@ -949,9 +949,9 @@ def get_hospital_billing_summary(
 
 def get_dashboard_summary(db: Session) -> dict:
     from datetime import timedelta
-    from app.models.system_setting import SystemSetting
+    from app.crud.system_setting import get_master_settings
 
-    setting = db.query(SystemSetting).first()
+    setting = get_master_settings(db)
     tat_days = int((setting.surgical_tat_days or 10) if setting else 10)
     express_tat_days = int((setting.surgical_express_tat_days or 3) if setting else 3)
 
@@ -1377,10 +1377,10 @@ def get_tat_stats(db: Session, date_from=None, date_to=None, pathologist_id: int
     """TAT statistics: average business days (weekends/holidays excluded), distribution buckets, monthly breakdown."""
     from collections import defaultdict
     from datetime import time
-    from app.models.system_setting import SystemSetting
+    from app.crud.system_setting import get_master_settings
     from app.utils.tat import get_holiday_dates, business_days_between
 
-    setting = db.query(SystemSetting).first()
+    setting = get_master_settings(db)
     target_days = (setting.surgical_tat_days if setting else None) or 10
     express_target_days = (setting.surgical_express_tat_days if setting else None) or 3
     holidays = get_holiday_dates(db)

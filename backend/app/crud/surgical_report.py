@@ -19,10 +19,9 @@ from app.models.surgical_report import (
     SurgicalReportImage,
     ReportSigner,
 )
-from app.models.system_setting import SystemSetting
 from app.models.organization import Hospital
 from app.crud.organization import resolve_lab_header
-from app.crud.system_setting import get_settings as get_system_settings
+from app.crud.system_setting import get_master_settings, get_settings as get_system_settings
 from app.enums.case_status import CaseStatus
 from app.utils.storage_paths import file_uri, find_for_report
 from app.crud import his_export_log as his_export_crud
@@ -477,7 +476,7 @@ def finalize_and_snapshot_orchestrator(
                 ReportSigner.diagnosis_order == current_order_no,
             )
         ]
-        settings = db.query(SystemSetting).first()
+        settings = get_master_settings(db)
         require_all = settings.require_all_pathologists_sign if settings else True
         if require_all:
             # "Everyone listed has signed" is also true of an empty list, which

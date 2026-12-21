@@ -15,7 +15,7 @@ from app.db.database import get_db
 from app.models.user import User
 from app.models.audit_log import AuditLog
 from app.models.revoked_token import RevokedToken
-from app.models.system_setting import SystemSetting
+from app.crud.system_setting import get_master_settings
 from app.context import current_user_id, current_ip
 from app.core.config import IS_PRODUCTION, COOKIE_DOMAIN, COOKIE_SAMESITE
 from app.core.rate_limit import refresh_token_user_key
@@ -300,11 +300,9 @@ def _mfa_required_for_login(db: Session, user: User) -> bool:
     user must have a confirmed factor. Turning the master switch off therefore
     lets everyone straight back in without unenrolling anyone.
     """
-    from app.models.system_setting import SystemSetting
-
     if not user.mfa_enabled:
         return False
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     return bool(settings and settings.mfa_enabled)
 
 
@@ -334,9 +332,8 @@ def _complete_login(db: Session, response: Response, user: User, ip, action: str
 
     position_name = user.position.name if user.position else None
 
-    from app.models.system_setting import SystemSetting
     from app.utils.time import local_now
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     expiry_days = (settings.password_expiry_days or 0) if settings else 0
     is_password_expired = False
     if expiry_days > 0 and user.last_update_password:
@@ -460,7 +457,7 @@ def complete_mfa_login(
     body = _complete_login(db, response, user, ip, action="MFA_SUCCESS")
     body["device_remembered"] = False
     if payload.remember_device:
-        settings = db.query(SystemSetting).first()
+        settings = get_master_settings(db)
         days = device_crud.trusted_device_days(settings)
         token = device_crud.remember_device(
             db,
@@ -486,6 +483,31 @@ def complete_mfa_login(
 
 
 # --- Refresh (with rotation) ---
+# Slack between what the browser counts as idle and what the server can see. A
+# page with someone working in it calls the server at least once a minute (see
+# KEEP_ALIVE_MS in AuthContext.tsx); the second minute is for a slow network.
+SESSION_IDLE_SLACK_MINUTES = 2
+
+
+def _idle_too_long(issued_at, settings) -> bool:
+    """Whether a session has gone unused past the site's idle timeout.
+
+    The timeout used to exist only as a timer in the browser, so closing the
+    window instead of logging out left a session that /refresh kept reviving for
+    REFRESH_TOKEN_EXPIRE_DAYS: whoever opened the app next was the last user.
+
+    A refresh token is replaced on each use, and it is used when the access
+    token beside it has run out. The last sign of life is therefore somewhere
+    in the access token's lifetime after ``issued_at``, and the timeout counts
+    from the end of it.
+    """
+    if not isinstance(issued_at, (int, float)):
+        return True
+    minutes = settings.idle_timeout_minutes if settings else None
+    allowed = ACCESS_TOKEN_EXPIRE_MINUTES + max(1, minutes or 10) + SESSION_IDLE_SLACK_MINUTES
+    return datetime.now(timezone.utc).timestamp() - issued_at > allowed * 60
+
+
 # Per user, not per address: every tab refreshes on its own schedule, and a
 # per-address cap made colleagues behind one address sign each other out
 # (app/core/rate_limit.py).
@@ -530,6 +552,8 @@ def refresh_access_token(
     if issued_before_password_change(user, decoded.get("iat")):
         _clear_auth_cookies(response)
         raise HTTPException(status_code=401, detail="Session ended by a password change")
+    if _idle_too_long(decoded.get("iat"), get_master_settings(db)):
+        raise HTTPException(status_code=401, detail="Session ended after being idle")
 
     # Rotate: issue both new access and new refresh tokens
     new_access_token, _jti, _exp = create_access_token(subject=user.username, uid=user.id)

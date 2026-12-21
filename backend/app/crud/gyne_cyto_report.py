@@ -1,7 +1,7 @@
 import random
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
-from app.crud.system_setting import get_settings as get_system_settings
+from app.crud.system_setting import get_master_settings, get_settings as get_system_settings
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from app.utils.time import local_now
@@ -15,7 +15,6 @@ from app.models.gyne_case_image import GyneCaseImage
 from app.models.user import User
 from app.crud.organization import resolve_lab_header
 from app.crud.report_images import case_images_snapshot
-from app.models.system_setting import SystemSetting
 from fastapi import HTTPException
 from app.services import pdf_service
 from dateutil.relativedelta import relativedelta
@@ -99,7 +98,7 @@ def _verified_signers(
     """Under 'Require All Signatures (Gyne)', take each signer's signed_at from
     the diagnosis on record rather than the request, so nobody can sign for
     someone else (see app/utils/signatures.py). Off → the request as-is."""
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     if not (settings and settings.require_all_gyne_sign) or not signers:
         return signers
     return reconcile_signatures(
@@ -118,7 +117,7 @@ def _reject_if_signatures_outstanding(
     signer still hasn't signed — listed in the request or on the saved
     diagnosis — or when nobody is listed at all. Same 409 the approval-path
     gate in process_gyne_report_approval() raises."""
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     if not (settings and settings.require_all_gyne_sign):
         return
     pending = [
@@ -237,7 +236,7 @@ def prepare_gyne_report_data(db: Session, case_id: int):
     )
     
     # 3. ข้อมูลระบบ (Lab Name, etc.)
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     
     # ดึงค่าพยาธิแพทย์ (Snapshot จากคนเซ็น หรือเจ้าของเคส)
     pathologist_name = "Not Specified"
@@ -487,7 +486,7 @@ def publish_gyne_report(
         # snapshot's consult_ids_snapshot.
         consult_crud.mark_released(db, "gyne", case_id, db_report.id)
 
-        settings = db.query(SystemSetting).first()
+        settings = get_master_settings(db)
         qc_enabled = settings.enable_gyne_qc_system if settings else False
 
         # 🚩 A pathologist signing off IS the review — random NILM sampling
@@ -906,7 +905,7 @@ def _enrich_gyne_settings_snapshot(data: dict, db: Session, case_id: int) -> dic
     NULL — its stored address was the master one even for custom-header hospitals)
     follows current settings instead. Preview data already carries the current header."""
     if data.get("report_logo_path_snapshot") is None:
-        settings = db.query(SystemSetting).first()
+        settings = get_master_settings(db)
         db_case = db.query(GyneCytologyCase).filter(GyneCytologyCase.id == case_id).first()
         data.update(_current_lab_header(db_case.hospital if db_case else None, settings))
 

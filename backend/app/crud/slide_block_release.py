@@ -13,7 +13,7 @@ from app.models.nongyne_cyto_case import NongyneCytologyCase
 from app.models.nongyne_cyto_stain import NongyneCytologyStain
 from app.models.patient import Patient
 from app.models.slide_block_release import SlideBlockRelease
-from app.models.system_setting import SystemSetting
+from app.crud.system_setting import get_master_settings
 from app.schemas.slide_block_release import SlideBlockReleaseCreate
 from app.utils.surgical_labels import label_sort_key
 
@@ -313,7 +313,7 @@ def build_release_form_data(db: Session, release_id: int) -> dict:
     if not release:
         raise HTTPException(status_code=404, detail="Release record not found")
 
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     lab_name_th = settings.lab_name_th if settings else "ห้องปฏิบัติการพยาธิวิทยา"
     lab_address = settings.lab_address if settings else ""
 

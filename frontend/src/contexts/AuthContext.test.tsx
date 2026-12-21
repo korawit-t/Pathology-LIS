@@ -1,9 +1,11 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import axios from "axios";
 import { MemoryRouter } from "react-router-dom";
 import { AuthProvider } from "./AuthContext";
 import { useAuth } from "../hooks/useAuth";
 import AuthService from "../services/authService";
 import SystemSettingService from "../services/systemSettingService";
+import api from "../services/httpClient";
 
 vi.mock("../services/authService");
 vi.mock("../services/systemSettingService");
@@ -21,7 +23,10 @@ vi.mock("axios", () => ({
   },
 }));
 vi.mock("../services/httpClient", () => ({
-  default: { post: vi.fn().mockResolvedValue({ data: {} }), get: vi.fn() },
+  default: {
+    post: vi.fn().mockResolvedValue({ data: {} }),
+    get: vi.fn().mockResolvedValue({ data: {} }),
+  },
   API_BASE_URL: "http://test",
 }));
 
@@ -31,6 +36,7 @@ const Probe = () => {
   const { user } = useAuth();
   return (
     <div>
+      <span data-testid="username">{user?.username ?? "nobody"}</span>
       <span data-testid="overdue">{String(user?.mfa_setup_required)}</span>
       <span data-testid="days">{String(user?.mfa_setup_due_in_days)}</span>
     </div>
@@ -95,5 +101,94 @@ describe("AuthContext — enrolment status is not persisted", () => {
     await waitFor(() =>
       expect(screen.getByTestId("overdue")).toHaveTextContent("undefined"),
     );
+  });
+});
+
+describe("AuthContext — idle sessions", () => {
+  const MINUTE = 60 * 1000;
+  const NOW = new Date("2026-12-21T09:00:00+07:00").getTime();
+  const signedIn = (minutesAgo?: number) => {
+    localStorage.setItem("user", JSON.stringify({ id: 1, username: "alice" }));
+    localStorage.setItem("roles", JSON.stringify(["admin"]));
+    if (minutesAgo !== undefined)
+      localStorage.setItem("last_activity_at", String(NOW - minutesAgo * MINUTE));
+  };
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const username = () => screen.getByTestId("username").textContent;
+  const calledAxios = (path: string) =>
+    vi.mocked(axios.post).mock.calls.filter(([url]) => String(url).endsWith(path)).length;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    (SystemSettingService.getPublicSettings as unknown as ReturnType<typeof vi.fn>)
+      .mockResolvedValue({ idle_timeout_minutes: 10, idle_warning_minutes: 1 });
+    mockedStatus.mockResolvedValue({ data: { setup_overdue: false, setup_due_in_days: null } });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("does not reopen as the last user once the timeout has passed", async () => {
+    signedIn(11);
+    renderProvider();
+    await advance(0);
+
+    expect(username()).toBe("nobody");
+    expect(calledAxios("/auth/logout")).toBe(1);
+    expect(calledAxios("/auth/refresh")).toBe(0);
+    expect(localStorage.getItem("user")).toBeNull();
+  });
+
+  it("reopens within the timeout, and when the last use is not known", async () => {
+    signedIn(9);
+    const { unmount } = renderProvider();
+    await advance(0);
+    expect(username()).toBe("alice");
+    unmount();
+
+    localStorage.clear();
+    signedIn();
+    renderProvider();
+    await advance(0);
+    expect(username()).toBe("alice");
+  });
+
+  it("logs out after the timeout, but not while another tab is in use", async () => {
+    signedIn(0);
+    renderProvider();
+    await advance(0);
+
+    await advance(8 * MINUTE);
+    localStorage.setItem("last_activity_at", String(Date.now())); // the other tab
+    await advance(9 * MINUTE);
+    expect(username()).toBe("alice");
+
+    await advance(1 * MINUTE);
+    expect(username()).toBe("nobody");
+  });
+
+  it("logs out on the first touch after the computer slept past the timeout", async () => {
+    signedIn(0);
+    renderProvider();
+    await advance(0);
+
+    vi.setSystemTime(NOW + 60 * MINUTE); // the clock moved, the timers did not
+    await act(async () => { fireEvent.mouseDown(window); });
+    expect(username()).toBe("nobody");
+  });
+
+  it("tells the server someone is working, once a minute at most", async () => {
+    signedIn(0);
+    renderProvider();
+    await advance(0);
+
+    for (let i = 0; i < 30; i++) {
+      await advance(6 * 1000);
+      fireEvent.keyDown(window);
+    }
+    // Three minutes of typing.
+    expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).toEqual(Array(3).fill("/users/me"));
+    expect(username()).toBe("alice");
   });
 });

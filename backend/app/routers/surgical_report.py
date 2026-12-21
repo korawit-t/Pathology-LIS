@@ -499,7 +499,7 @@ def get_historical_report_pdf(
 
     if with_barcode:
         from app.models.surgical_case import SurgicalCase
-        from app.models.system_setting import SystemSetting
+        from app.crud.system_setting import get_master_settings
         from app.services.barcode_service import (
             generate_report_footer_barcode,
             has_scannable_visit,
@@ -510,7 +510,7 @@ def get_historical_report_pdf(
         # label sheet's benefit; on the report that is a barcode the HIS cannot
         # resolve, so the footer is left off entirely instead.
         if has_scannable_visit(case):
-            setting = db.query(SystemSetting).first()
+            setting = get_master_settings(db)
             type_code = (setting.barcode_surgical_type_code or "08") if setting else "08"
 
             barcode_value, barcode_type = _build_barcode_value(case, setting, type_code)
@@ -611,7 +611,7 @@ def generate_barcode_label_pdf(payload: dict, db: Session = Depends(get_db)):
     barcode จะใช้ค่า VN หรือ AN จาก SurgicalCase ต้นทาง
     """
     from app.models.surgical_case import SurgicalCase
-    from app.models.system_setting import SystemSetting
+    from app.crud.system_setting import get_master_settings
     from app.services.barcode_service import generate_code39_base64_img
     from app.services.pdf_service import generate_pdf_blob
 
@@ -619,7 +619,7 @@ def generate_barcode_label_pdf(payload: dict, db: Session = Depends(get_db)):
     if not report_ids:
         raise HTTPException(status_code=400, detail="report_ids is required")
 
-    setting = db.query(SystemSetting).first()
+    setting = get_master_settings(db)
     type_code = (setting.barcode_surgical_type_code or "08") if setting else "08"
 
     labels = []

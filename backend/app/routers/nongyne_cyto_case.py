@@ -155,10 +155,10 @@ def get_nongyne_tat_stats(
     _: Any = Depends(get_current_user),
 ):
     from collections import defaultdict
-    from app.models.system_setting import SystemSetting
+    from app.crud.system_setting import get_master_settings
     from app.utils.tat import get_holiday_dates, business_days_between
 
-    setting = db.query(SystemSetting).first()
+    setting = get_master_settings(db)
     target_days = (setting.non_gyne_tat_days if setting else None) or 5
     express_target_days = (setting.non_gyne_express_tat_days if setting else None) or 3
     holidays = get_holiday_dates(db)

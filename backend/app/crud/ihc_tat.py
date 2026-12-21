@@ -40,7 +40,7 @@ from app.models.surgical_block_stain import (
 )
 from app.models.surgical_case import SurgicalCase
 from app.models.surgical_specimen import SurgicalSpecimen
-from app.models.system_setting import SystemSetting
+from app.crud.system_setting import get_master_settings
 from app.utils.time import local_now
 from app.utils.tat import business_days_between, get_holiday_dates
 
@@ -156,7 +156,7 @@ def get_ihc_target_days(db: Session) -> int:
     """Admin → Workflow → Turnaround Time: target working days from IHC order
     until the result is out. Read like the surgical target in
     crud.surgical_case.get_tat_stats (the first settings row)."""
-    setting = db.query(SystemSetting).first()
+    setting = get_master_settings(db)
     return (setting.ihc_tat_days if setting else None) or DEFAULT_IHC_TAT_DAYS
 
 

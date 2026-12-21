@@ -268,7 +268,7 @@ def get_report_pdf(
 
     if with_barcode:
         from app.models.nongyne_cyto_case import NongyneCytologyCase
-        from app.models.system_setting import SystemSetting
+        from app.crud.system_setting import get_master_settings
         from app.services.barcode_service import (
             generate_report_footer_barcode,
             has_scannable_visit,
@@ -279,7 +279,7 @@ def get_report_pdf(
         # label sheet's benefit; on the report that is a barcode the HIS cannot
         # resolve, so the footer is left off entirely instead.
         if has_scannable_visit(case):
-            setting = db.query(SystemSetting).first()
+            setting = get_master_settings(db)
             barcode_value, barcode_type = build_nongyne_barcode_value(
                 case,
                 report,
@@ -329,7 +329,7 @@ def update_nongyne_print_status(report_id: int, payload: dict, db: Session = Dep
 @router.post("/barcode-pdf", dependencies=[Depends(CAN_READ_NONGYNE_CYTO_REPORT)])
 def generate_nongyne_barcode_pdf(payload: dict, db: Session = Depends(get_db)):
     from app.models.nongyne_cyto_case import NongyneCytologyCase
-    from app.models.system_setting import SystemSetting
+    from app.crud.system_setting import get_master_settings
     from app.services.barcode_service import generate_code39_base64_img
     from app.services.pdf_service import generate_pdf_blob
 
@@ -337,7 +337,7 @@ def generate_nongyne_barcode_pdf(payload: dict, db: Session = Depends(get_db)):
     if not report_ids:
         raise HTTPException(status_code=400, detail="report_ids is required")
 
-    setting = db.query(SystemSetting).first()
+    setting = get_master_settings(db)
     type_code = (setting.barcode_nongyne_type_code or "10") if setting else "10"
     opd_prefix = (setting.barcode_opd_prefix or "2") if setting else "2"
     ipd_prefix = (setting.barcode_ipd_prefix or "3") if setting else "3"

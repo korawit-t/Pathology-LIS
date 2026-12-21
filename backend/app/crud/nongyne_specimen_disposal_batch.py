@@ -16,7 +16,7 @@ from app.models.nongyne_specimen_disposal_batch import (
     NongyneSpecimenDisposalBatchItem,
 )
 from app.models.patient import Patient
-from app.models.system_setting import SystemSetting
+from app.crud.system_setting import get_master_settings
 from app.utils.disposal_guard import assert_no_pending_case
 from app.utils.time import local_now
 
@@ -25,7 +25,7 @@ DEFAULT_RETENTION_DAYS = 30
 
 
 def get_retention_days(db: Session) -> int:
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     value = settings.nongyne_specimen_retention_days if settings else None
     return DEFAULT_RETENTION_DAYS if value is None else int(value)
 
@@ -260,7 +260,7 @@ def build_disposal_checklist_data(db: Session, batch_id: int) -> dict:
     """
     batch = get_batch(db, batch_id)
 
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     lab_name_th = settings.lab_name_th if settings else "ห้องปฏิบัติการพยาธิวิทยา"
     lab_address = (settings.lab_address if settings else "") or ""
     doc_no = (settings.nongyne_specimen_disposal_doc_no if settings else "") or ""

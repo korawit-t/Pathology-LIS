@@ -13,6 +13,7 @@ import uuid
 import pytest
 
 import app.crud.user as user_crud
+from app.crud.system_setting import get_master_settings
 from app.models.system_setting import SystemSetting
 from app.schemas.user import PASSWORD_MIN_LENGTH
 
@@ -106,7 +107,7 @@ class TestPasswordPolicyOnUserManagement:
 
     @pytest.fixture
     def policy(self, db):
-        settings = db.query(SystemSetting).first()
+        settings = get_master_settings(db)
         if not settings:
             # "master", like /system-settings/update would create — see
             # test_auth_mfa_login.mfa_on for why any other slug leaks a row.

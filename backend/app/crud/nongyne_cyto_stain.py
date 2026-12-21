@@ -8,7 +8,7 @@ from app.utils.time import local_now
 from app.models.nongyne_cyto_stain import NongyneCytologyStain
 from app.models.anatomical_pathology_test import AnatomicalPathologyTest
 from app.schemas.nongyne_cyto_stain import NongyneStainCreate, NongyneStainUpdate
-from app.models.system_setting import SystemSetting
+from app.crud.system_setting import get_master_settings
 
 logger = logging.getLogger(__name__)
 from app.models.nongyne_cyto_stain import NongyneStainRun, NongyneStainRunDetail
@@ -258,7 +258,7 @@ def auto_create_default_stain(db: Session, case_id: int, count: int = 1):
     สร้างสไลด์โดยดึง Stain จาก Master Data อัตโนมัติ (ใช้ System Code ถ้ามี)
     count = จำนวนสไลด์ที่จะสร้าง (slide_no วิ่งจาก 1..count)
     """
-    setting = db.query(SystemSetting).first()
+    setting = get_master_settings(db)
 
     test_id = None
     if setting and setting.default_non_gyne_test_id:
