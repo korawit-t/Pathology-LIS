@@ -43,8 +43,8 @@ def password_change_due(user: User, db: Session) -> Optional[str]:
         return "FORCE_PASSWORD_CHANGE"
     if not user.last_update_password:
         return None
-    from app.models.system_setting import SystemSetting
-    settings = db.query(SystemSetting).first()
+    from app.crud.system_setting import get_master_settings
+    settings = get_master_settings(db)
     expiry_days = (settings.password_expiry_days or 0) if settings else 0
     if expiry_days > 0 and (local_now() - user.last_update_password).days >= expiry_days:
         return "PASSWORD_EXPIRED"

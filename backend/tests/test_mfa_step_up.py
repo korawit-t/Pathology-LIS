@@ -25,6 +25,7 @@ from app.dependencies.step_up import (
     MFA_SETUP_REQUIRED_DETAIL,
     STEP_UP_REQUIRED_DETAIL,
 )
+from app.crud.system_setting import get_master_settings
 from app.models.system_setting import SystemSetting
 
 SETTINGS_URL = "/system-settings/update"
@@ -37,10 +38,10 @@ def mfa_key(monkeypatch):
 
 @pytest.fixture
 def mfa_on(db):
-    row = db.query(SystemSetting).first()
+    row = get_master_settings(db)
     if not row:
     # Slug "master" on purpose. The MFA code reads settings with
-    # db.query(SystemSetting).first(), while /system-settings/update looks the
+    # get_master_settings(db), while /system-settings/update looks the
     # row up by slug and creates a "master" row when it finds none — so a
     # fixture row under any other slug leaves two rows behind and .first()
     # starts returning whichever one it likes.
@@ -200,7 +201,7 @@ class TestInvisibleWithoutMfa:
         assert client.patch(SETTINGS_URL, json={"lab_name_en": "X"}).status_code == 403
 
         db.rollback()
-        row = db.query(SystemSetting).first()
+        row = get_master_settings(db)
         row.mfa_enabled = False
         db.commit()
 
@@ -236,7 +237,7 @@ class TestTheSiteDecidesWhetherToAsk:
         assert client.patch(SETTINGS_URL, json={"lab_name_en": "X"}).status_code == 403
 
         db.rollback()
-        row = db.query(SystemSetting).first()
+        row = get_master_settings(db)
         row.mfa_step_up_minutes = 0
         db.commit()
 
@@ -256,7 +257,7 @@ class TestTheSiteDecidesWhetherToAsk:
         """
         yield
         db.rollback()
-        row = db.query(SystemSetting).first()
+        row = get_master_settings(db)
         if row:
             row.mfa_required_roles = []
             row.mfa_grace_period_days = 7
@@ -269,7 +270,7 @@ class TestTheSiteDecidesWhetherToAsk:
         """Switching the re-check off must not leave overdue users locked out of
         sign-out instead — that deadline is enforced at login, not here."""
         db.rollback()
-        row = db.query(SystemSetting).first() or SystemSetting(hospital_slug="master")
+        row = get_master_settings(db) or SystemSetting(hospital_slug="master")
         db.add(row)
         row.mfa_enabled = True
         row.mfa_step_up_minutes = 0
@@ -292,7 +293,7 @@ class TestTheSiteDecidesWhetherToAsk:
         prompt appears but not how long an answer counts for."""
         _user, pwd, _secret = enrolled_admin
         db.rollback()
-        row = db.query(SystemSetting).first()
+        row = get_master_settings(db)
         row.mfa_step_up_minutes = 45
         db.commit()
 

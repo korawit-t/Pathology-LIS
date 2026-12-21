@@ -15,6 +15,7 @@ import pyotp
 from sqlalchemy.orm import Session
 
 from app.core.mfa_crypto import decrypt_secret, encrypt_secret
+from app.crud.system_setting import get_master_settings
 from app.models.system_setting import SystemSetting
 from app.models.user import User
 from app.models.user_mfa import UserMfaMethod
@@ -36,7 +37,7 @@ def _now() -> datetime:
 # ---------------------------------------------------------------------------
 
 def get_mfa_settings(db: Session) -> SystemSetting | None:
-    return db.query(SystemSetting).first()
+    return get_master_settings(db)
 
 
 class EnrolmentStatus(NamedTuple):

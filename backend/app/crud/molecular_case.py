@@ -126,10 +126,10 @@ def _darken_hex(hex_color: str, factor: float = 0.65) -> str:
 
 
 def _get_next_molecular_accession_no(db: Session) -> str:
-    from app.models.system_setting import SystemSetting
+    from app.crud.system_setting import get_master_settings
 
     current_year_short = local_now().strftime("%y")
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     letter = (settings.molecular_accession_prefix or "M") if settings else "M"
     prefix = f"{letter}{current_year_short}-"
 

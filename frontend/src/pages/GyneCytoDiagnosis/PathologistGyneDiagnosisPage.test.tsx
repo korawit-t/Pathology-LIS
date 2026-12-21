@@ -15,6 +15,7 @@ vi.mock("../../services/gyneDiagnosisService", () => ({
   default: {
     getReportsByCase: vi.fn().mockResolvedValue([]),
     getReportPdf: vi.fn(),
+    previewReportPdf: vi.fn().mockResolvedValue(new Blob()),
     getHistory: vi.fn().mockResolvedValue([]),
     updateDiagnosis: vi.fn().mockResolvedValue({}),
     reviseReport: vi.fn().mockResolvedValue({}),
@@ -164,6 +165,34 @@ describe("PathologistGyneDiagnosisPage", () => {
     );
     renderPage();
     expect(screen.queryByText("Case Already Signed Off")).not.toBeInTheDocument();
+  });
+
+  it("saves the form before a preview, except when a returned consult is signed out", async () => {
+    globalThis.URL.createObjectURL = vi.fn(() => "blob:preview");
+    const persistDraftForPreview = vi.fn();
+    const show = (caseData: Partial<GyneCytologyCase>) => {
+      mockUseGyneDiagnosisData.mockReturnValue(
+        makeHookReturn({ caseData: makeCaseData(caseData), diagnosis: makeDiagnosis(), persistDraftForPreview }),
+      );
+      return renderPage();
+    };
+
+    const { unmount } = show({ status: "registered" });
+    fireEvent.click(screen.getByText("Preview PDF"));
+    await waitFor(() => expect(GyneDiagnosisService.previewReportPdf).toHaveBeenCalledTimes(1));
+    expect(persistDraftForPreview).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // Still signed out: the diagnosis on record is not to be written again.
+    show({
+      status: "published",
+      is_out_lab_consult: true,
+      consult_status: "processing",
+      consult_pdf_path: "/files/consult.pdf",
+    });
+    fireEvent.click(await screen.findByText("Preview PDF"));
+    await waitFor(() => expect(GyneDiagnosisService.previewReportPdf).toHaveBeenCalledTimes(2));
+    expect(persistDraftForPreview).toHaveBeenCalledTimes(1);
   });
 
   it("adds the current pathologist as a co-signer when submitting a disagree-revision", async () => {

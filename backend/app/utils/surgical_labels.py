@@ -88,24 +88,18 @@ def configured_scheme(db: Session) -> str:
     # Read-only on purpose: crud.system_setting.get_settings creates and
     # commits the row when it is missing, which must not happen half-way
     # through a specimen being created.
-    from app.models.system_setting import SystemSetting
+    from app.crud.system_setting import get_master_settings
 
-    value = (
-        db.query(SystemSetting.surgical_label_scheme)
-        .filter(SystemSetting.hospital_slug == "master")
-        .scalar()
-    )
+    settings = get_master_settings(db)
+    value = settings.surgical_label_scheme if settings else None
     return value if value == SCHEME_NUMBER_LETTER else SCHEME_LETTER_NUMBER
 
 
 def configured_delete_mode(db: Session) -> str:
-    from app.models.system_setting import SystemSetting
+    from app.crud.system_setting import get_master_settings
 
-    value = (
-        db.query(SystemSetting.surgical_block_delete_mode)
-        .filter(SystemSetting.hospital_slug == "master")
-        .scalar()
-    )
+    settings = get_master_settings(db)
+    value = settings.surgical_block_delete_mode if settings else None
     return value if value == DELETE_KEEP_GAP else DELETE_RENUMBER
 
 

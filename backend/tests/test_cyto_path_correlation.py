@@ -179,7 +179,14 @@ class TestNonGyneSignOut:
         row = get_row(db, "nongyne", case.id)
         admin_client.put(f"/cyto-path-correlations/{row.id}", json={"result": "concordant"})
 
-        _rewrite_diagnosis(db, case.id, "Suspicious for malignancy.")
+        # What the screen does on a published case: a new entry, not an edit.
+        create_nongyne_diagnosis(
+            db,
+            NongyneDiagnosisCreate(
+                case_id=case.id, diagnosis="Suspicious for malignancy.",
+                diagnosis_order=2, entry_type="Addendum",
+            ),
+        )
         publish_nongyne_report(db, case.id, current_user_id=pathologist.id)
 
         db.refresh(row)

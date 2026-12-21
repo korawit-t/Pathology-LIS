@@ -277,9 +277,10 @@ UNRELEASED_WORK_ROUTES = [
 def tumor_registry_on(db):
     """Switched off, the tumor-registry routes refuse everyone with their own
     403, which would hide whether the gate refused register."""
+    from app.crud.system_setting import get_master_settings
     from app.models.system_setting import SystemSetting
 
-    setting = db.query(SystemSetting).first()
+    setting = get_master_settings(db)
     created = setting is None
     if created:
         setting = SystemSetting()

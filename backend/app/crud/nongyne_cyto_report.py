@@ -14,7 +14,7 @@ from app.models.nongyne_case_image import NongyneCaseImage
 from app.models.nongyne_diagnosis import NongyneDiagnosis
 from app.models.cyto_approval_log import CytoReportAuditLog
 from app.models.user import User
-from app.models.system_setting import SystemSetting
+from app.crud.system_setting import get_master_settings
 from app.crud.organization import resolve_lab_header
 from app.crud.report_images import case_images_snapshot
 from app.schemas.report_approval import ReportApproveRequest
@@ -124,7 +124,7 @@ def _verified_signers(
     """Under 'Require All Signatures (Non-Gyne)', take each signer's signed_at
     from the diagnosis on record rather than the request, so nobody can sign
     for someone else (see app/utils/signatures.py). Off → the request as-is."""
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     if not (settings and settings.require_all_non_gyne_sign) or not signers:
         return signers
     current_diag = (
@@ -148,7 +148,7 @@ def _reject_if_signatures_outstanding(
     listed signer still hasn't signed — listed in the request or on the saved
     diagnosis — or when nobody is listed at all. Same 409 the approval-path
     gate in process_nongyne_report_approval() raises."""
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     if not (settings and settings.require_all_non_gyne_sign):
         return
     listed = [*(signers or []), *signers_left_out(signers, _signers_of_this_round(db, case_id))]
@@ -248,7 +248,7 @@ def prepare_nongyne_report_data(db: Session, case_id: int):
     if not db_case:
         return None
 
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     is_cumulative = settings.is_cumulative_report if settings else True
 
     all_diags_raw = (
@@ -412,7 +412,7 @@ def publish_nongyne_report(
     report_data["is_pending"] = is_pending
     report_data["pending_reason"] = pending_reason if is_pending else None
 
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     approve_enabled = settings.enable_non_gyne_approve_system if settings else False
     if not approve_enabled:
         report_data["status"] = NongyneReportStatus.PUBLISHED
@@ -605,7 +605,7 @@ def _enrich_report_data(data: dict, db: Session, case_id: int, images: list | No
     # for custom-header hospitals) follows current settings instead. Preview data
     # already carries the current header.
     if data.get("report_logo_path_snapshot") is None:
-        settings = db.query(SystemSetting).first()
+        settings = get_master_settings(db)
         data["lab_name_snapshot"] = (settings.lab_name_th or "") if settings else ""
         data.update(_current_lab_header(db_case_obj.hospital if db_case_obj else None, settings))
 
@@ -761,7 +761,7 @@ def process_nongyne_report_approval(
 
     if action in APPROVE_ACTIONS:
         assert_not_cancelled(db_case)
-        settings = db.query(SystemSetting).first()
+        settings = get_master_settings(db)
         if settings and settings.require_all_non_gyne_sign:
             pending = (
                 db.query(NongyneReportSigner)

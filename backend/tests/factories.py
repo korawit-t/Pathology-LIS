@@ -17,6 +17,7 @@ from app.models.surgical_case import SurgicalCase
 from app.models.surgical_specimen import SurgicalSpecimen
 from app.models.nongyne_cyto_case import NongyneCytologyCase
 from app.models.gyne_cyto_case import GyneCytologyCase
+from app.crud.system_setting import get_master_settings
 from app.models.system_setting import SystemSetting
 from app.models.anatomical_pathology_test import AnatomicalPathologyTest
 from app.models.surgical_block import SurgicalBlock
@@ -162,7 +163,7 @@ def make_system_setting(db, **overrides) -> SystemSetting:
     """(Re)creates the single SystemSetting row with the given overrides.
 
     The app treats SystemSetting as a singleton — app/crud/surgical_report.py
-    does `db.query(SystemSetting).first()` with no filter — so any existing
+    does `get_master_settings(db)` with no filter — so any existing
     row is cleared first to keep tests order-independent regardless of what
     other tests committed earlier in the same session."""
     db.query(SystemSetting).delete()
@@ -249,7 +250,7 @@ def make_pending_nongyne_report(db, registrar_id: int, pathologist_id: int, hosp
     which deletes and recreates the whole row).
 
     Returns (case, report)."""
-    existing_settings = db.query(SystemSetting).first()
+    existing_settings = get_master_settings(db)
     if existing_settings:
         existing_settings.enable_non_gyne_approve_system = True
         db.commit()

@@ -110,7 +110,7 @@ const SecurityTab: React.FC = () => {
           <div style={{ background: "#fafafa", padding: "0 20px", borderRadius: 8 }}>
             <SettingRow
               title="Idle Timeout"
-              description={`Automatically logs out when idle — a warning is shown ${warningMinutes} minutes before timeout`}
+              description={`Automatically logs out when idle, also when the window was closed without logging out — a warning is shown ${warningMinutes} minutes before timeout`}
               icon={<ClockCircleOutlined style={{ color: "#faad14" }} />}
             >
               <Form.Item name="idle_timeout_minutes" noStyle>

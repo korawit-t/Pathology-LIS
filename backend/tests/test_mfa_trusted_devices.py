@@ -16,6 +16,7 @@ from cryptography.fernet import Fernet
 from app.core.mfa_crypto import ENV_VAR, decrypt_secret
 from app.crud import user_mfa as mfa_crud
 from app.crud import user_trusted_device as device_crud
+from app.crud.system_setting import get_master_settings
 from app.models.system_setting import SystemSetting
 from app.models.user_trusted_device import UserTrustedDevice
 
@@ -29,10 +30,10 @@ def mfa_key(monkeypatch):
 
 @pytest.fixture
 def settings(db):
-    row = db.query(SystemSetting).first()
+    row = get_master_settings(db)
     if not row:
     # Slug "master" on purpose. The MFA code reads settings with
-    # db.query(SystemSetting).first(), while /system-settings/update looks the
+    # get_master_settings(db), while /system-settings/update looks the
     # row up by slug and creates a "master" row when it finds none — so a
     # fixture row under any other slug leaves two rows behind and .first()
     # starts returning whichever one it likes.
@@ -229,7 +230,7 @@ class TestSwitchedOff:
         """A site that wants a code on every single login can have one."""
         user, pwd, secret = enrolled
         db.rollback()
-        row = db.query(SystemSetting).first()
+        row = get_master_settings(db)
         row.mfa_trusted_device_days = 0
         db.commit()
 

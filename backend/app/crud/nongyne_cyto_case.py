@@ -18,9 +18,9 @@ from app.utils.number_lock import lock_number_series
 
 
 def _get_next_nongyne_accession_no(db: Session) -> str:
-    from app.models.system_setting import SystemSetting
+    from app.crud.system_setting import get_master_settings
     current_year_short = local_now().strftime("%y")
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     letter = (settings.nongyne_accession_prefix or "N") if settings else "N"
     prefix = f"{letter}{current_year_short}-"
 

@@ -4,6 +4,8 @@ from sqlalchemy.orm import Session, joinedload
 from app.models.system_setting import SystemSetting
 from app.schemas.system_setting import SystemSettingUpdate
 
+MASTER_SLUG = "master"
+
 
 def get_all_settings(db: Session):
     return (
@@ -17,8 +19,25 @@ def get_all_settings(db: Session):
     )
 
 
-def get_settings(db: Session, hospital_slug: str = "master"):
-    # 🚩 1. ใช้ joinedload เพื่อดึงข้อมูลชื่อ Test มาจากตารางอื่นใน Query เดียว
+def get_master_settings(db: Session) -> SystemSetting | None:
+    """The row that holds the site's settings, or None before one is saved.
+
+    Every rule the server enforces (MFA, step-up, QC, required signatures,
+    accession prefixes...) must be read through this. The other rows are extra
+    login pages carrying a name and a logo, with every other column at its
+    default: a query for "the first row" returns whichever one Postgres finds
+    first, so adding a login page could switch those rules off.
+    """
+    return db.query(SystemSetting).filter(SystemSetting.hospital_slug == MASTER_SLUG).first()
+
+
+def get_settings(db: Session, hospital_slug: str = MASTER_SLUG) -> SystemSetting | None:
+    """The settings of one login page; None when there is no such page.
+
+    Only the master row is created on demand. This is what the GET routes call
+    with a slug taken from the URL, so creating whatever was asked for let
+    anyone signed in add rows. A login page is added by ``update_settings``.
+    """
     settings = (
         db.query(SystemSetting)
         .filter(SystemSetting.hospital_slug == hospital_slug)
@@ -29,21 +48,16 @@ def get_settings(db: Session, hospital_slug: str = "master"):
         .first()
     )
 
-    if not settings:
-        # 🚩 2. ถ้ายังไม่มี Record ให้สร้างอันใหม่
-        settings = SystemSetting(hospital_slug=hospital_slug)
-        db.add(settings)
+    if not settings and hospital_slug == MASTER_SLUG:
+        db.add(SystemSetting(hospital_slug=MASTER_SLUG))
         db.commit()
-
-        # 🚩 3. หลังจากสร้างใหม่ ต้องโหลดซ้ำพร้อม joinedload อีกรอบ
-        # เพื่อให้ relationship ทำงานและไม่ส่ง Object เปล่าที่มีแต่ ID ออกไป
-        db.refresh(settings)
-        return get_settings(db, hospital_slug)
+        # Loaded again so the relationships come with it.
+        return get_settings(db)
 
     return settings
 
 
-def update_settings(db: Session, obj_in: SystemSettingUpdate, hospital_slug: str = "master"):
+def update_settings(db: Session, obj_in: SystemSettingUpdate, hospital_slug: str = MASTER_SLUG):
     # ดึงค่าที่มีอยู่ปัจจุบัน
     db_obj = db.query(SystemSetting).filter(SystemSetting.hospital_slug == hospital_slug).first()
 
@@ -88,7 +102,7 @@ def delete_settings(db: Session, setting_id: int):
     db_obj = db.query(SystemSetting).filter(SystemSetting.id == setting_id).first()
     if not db_obj:
         return False
-    if db_obj.hospital_slug == "master":
+    if db_obj.hospital_slug == MASTER_SLUG:
         raise ValueError("Cannot delete the master login page.")
     
     db.delete(db_obj)

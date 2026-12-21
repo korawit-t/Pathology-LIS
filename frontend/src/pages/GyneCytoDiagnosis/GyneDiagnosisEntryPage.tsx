@@ -23,6 +23,7 @@ import OutlabConsultRounds from "../../components/OutlabConsult/OutlabConsultRou
 import CytoCorrelationManager from "../../components/CytoCorrelationManager";
 import type { SurgicalCase } from "../../types/surgical";
 import logger from "../../utils/logger";
+import { getErrorDetail } from "../../utils/errorHandler";
 import { useGyneDiagnosisData } from "./hooks/useGyneDiagnosisData";
 import GyneClinicalInfoCard from "./components/GyneClinicalInfoCard";
 import GyneAdequacyCard from "./components/GyneAdequacyCard";
@@ -272,7 +273,7 @@ const GyneDiagnosisEntryPage: React.FC<GyneDiagnosisEntryPageProps> = (
       fetchDiagnosis();
     } catch (err) {
       logger.error(err);
-      message.error("Failed to save.");
+      message.error(getErrorDetail(err) ?? "Failed to save.");
     } finally {
       setSubmitting(false);
     }
@@ -281,7 +282,8 @@ const GyneDiagnosisEntryPage: React.FC<GyneDiagnosisEntryPageProps> = (
   const handlePreviewPDF = async () => {
     if (!caseId) return;
     try {
-      await persistDraftForPreview(form.getFieldsValue(), isRevision);
+      // A closed case is previewed as it was signed; there is nothing to save.
+      if (!isFinalized) await persistDraftForPreview(form.getFieldsValue(), isRevision);
       const blob = await GyneDiagnosisService.previewReportPdf(Number(caseId));
       setPdfUrl(URL.createObjectURL(blob));
       setPreviewOpen(true);

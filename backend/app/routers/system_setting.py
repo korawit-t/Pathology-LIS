@@ -34,19 +34,15 @@ def get_all_settings(db: Session = Depends(get_db)):
 @router.get("/public", response_model=SystemSettingResponse)
 def get_public_settings(slug: str = "master", db: Session = Depends(get_db)):
     """ดึงข้อมูล Branding สำหรับหน้า Login และหน้าทั่วไป (ไม่ต้อง Login)"""
-    from app.models.system_setting import SystemSetting as SystemSettingModel
-    from sqlalchemy.orm import joinedload
-    settings = (
-        db.query(SystemSettingModel)
-        .filter(SystemSettingModel.hospital_slug == slug)
-        .options(
-            joinedload(SystemSettingModel.default_gyne_test),
-            joinedload(SystemSettingModel.default_non_gyne_test),
-        )
-        .first()
-    )
+    return crud.get_settings(db, hospital_slug=slug) or crud.get_settings(db)
+
+
+def _existing_page(db: Session, slug: str):
+    """The settings of login page ``slug``, or 404. Only PATCH /update, which
+    is what "add login page" sends, may create one."""
+    settings = crud.get_settings(db, hospital_slug=slug)
     if not settings:
-        return crud.get_settings(db, hospital_slug="master")
+        raise HTTPException(status_code=404, detail="Settings not found")
     return settings
 
 
@@ -81,6 +77,7 @@ async def upload_logo(
 ):
     if logo_type not in ["report", "login"]:
         raise HTTPException(status_code=400, detail="Invalid logo type")
+    _existing_page(db, slug)
 
     # Validate magic bytes, strip EXIF, enforce size cap
     file_bytes, safe_ext = validate_and_sanitize(file, allowed="image")
@@ -152,7 +149,7 @@ class ReportTemplateSet(BaseModel):
 @router.get("/report-templates", dependencies=[Depends(INTERNAL_STAFF_ONLY)])
 def list_report_templates(slug: str = "master", db: Session = Depends(get_db)):
     """Returns available template filenames and the currently active one for each report type."""
-    settings = crud.get_settings(db, hospital_slug=slug)
+    settings = _existing_page(db, slug)
     return {
         rt: {
             "available": _list_templates_for_type(rt),
@@ -285,6 +282,7 @@ def set_report_template(payload: ReportTemplateSet, slug: str = "master", db: Se
     template_path = _template_path(payload.template_name)
     if not template_path.exists() or not payload.template_name.startswith(REPORT_TYPE_PREFIXES[payload.report_type]):
         raise HTTPException(status_code=404, detail="Template file not found")
+    _existing_page(db, slug)
     update_data = SystemSettingUpdate(**{f"{payload.report_type}_report_template": payload.template_name})
     return crud.update_settings(db, update_data, hospital_slug=slug)
 
@@ -346,10 +344,7 @@ def get_settings_by_id(
     current_user=Depends(get_current_user),  # 🚩 เช็ค Login ก่อนดึงข้อมูลตัวเต็ม
 ):
     """ดึงข้อมูลการตั้งค่าตาม ID (สำหรับใช้ภายในระบบหลัง Login)"""
-    settings = crud.get_settings(db, hospital_slug=slug)  # ปกติระบบเรามีชุดเดียวอยู่แล้ว
-    if not settings:
-        raise HTTPException(status_code=404, detail="Settings not found")
-    return settings
+    return _existing_page(db, slug)
 
 
 @router.delete("/{setting_id}", response_model=dict)

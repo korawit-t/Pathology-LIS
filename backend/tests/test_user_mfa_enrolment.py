@@ -13,6 +13,7 @@ from cryptography.fernet import Fernet
 
 from app.core.mfa_crypto import ENV_VAR, decrypt_secret
 from app.crud import user_mfa as crud
+from app.crud.system_setting import get_master_settings
 from app.models.system_setting import SystemSetting
 from app.models.user_mfa import UserMfaMethod
 
@@ -176,7 +177,7 @@ class TestDisable:
         _enrol(client, db, user, pwd)
 
         db.rollback()
-        settings = db.query(SystemSetting).first()
+        settings = get_master_settings(db)
         if not settings:
             settings = SystemSetting(hospital_slug="master")
             db.add(settings)
@@ -196,7 +197,7 @@ class TestDisable:
         _enrol(client, db, user, pwd)
 
         db.rollback()
-        settings = db.query(SystemSetting).first()
+        settings = get_master_settings(db)
         if not settings:
             settings = SystemSetting(hospital_slug="master")
             db.add(settings)

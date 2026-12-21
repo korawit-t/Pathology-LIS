@@ -19,7 +19,7 @@ from app.models.surgical_block import SurgicalBlock
 from app.models.surgical_diagnosis import SurgicalDiagnosis
 from app.models.surgical_report import SurgicalReport, ReportStatus, ReportType, ReportSigner
 from app.models.user import User
-from app.models.system_setting import SystemSetting
+from app.crud.system_setting import get_master_settings
 from app.models.tumor_registry import TumorRegistry
 from app.crud.organization import resolve_lab_header
 
@@ -573,7 +573,7 @@ def prepare_report_data(
 ):
     ROLE_PRIORITY = {"primary": 1, "consultant": 2, "co-signer": 3, "resident": 4}
 
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
 
     is_approve_enabled = settings.enable_approve_system if settings else False
 

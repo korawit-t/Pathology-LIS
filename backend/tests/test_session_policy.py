@@ -8,6 +8,8 @@
   routers of 71.
 - A disabled account stops at its next request, not when its 15-minute access
   token runs out.
+- A session nobody used for the idle timeout is over. That was only a timer in
+  the browser, so closing the window left the session usable for three days.
 - The SECRET_KEY placeholder shipped in .env.example no longer boots.
 """
 
@@ -23,9 +25,16 @@ from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 from jose import jwt
 
-from app.core.security import ALGORITHM, SECRET_KEY, create_mfa_challenge_token
+from app.core.security import (
+    ACCESS_TOKEN_EXPIRE_MINUTES,
+    ALGORITHM,
+    SECRET_KEY,
+    create_mfa_challenge_token,
+)
+from app.crud.system_setting import get_master_settings
 from app.models.system_setting import SystemSetting
-from app.utils.time import local_now
+from app.routers.auth import SESSION_IDLE_SLACK_MINUTES
+from app.utils.time import local_now, local_timestamp
 from main import app
 from tests.conftest import _make_user
 from tests.factories import clear_system_settings, make_system_setting
@@ -37,7 +46,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 def plain_login(db):
     # Settings rows outlive a test. Keep MFA and password expiry from another
     # test out of these logins; the expiry test sets its own value.
-    row = db.query(SystemSetting).first()
+    row = get_master_settings(db)
     saved = (row.mfa_enabled, row.mfa_step_up_minutes, row.password_expiry_days) if row else None
     if row:
         row.mfa_enabled, row.mfa_step_up_minutes, row.password_expiry_days = False, 0, 0
@@ -127,6 +136,55 @@ class TestPasswordChangeEndsOtherSessions:
         user.last_update_password = local_now()
         db.commit()
         assert client.get("/users/me", headers=headers).status_code == 401
+
+
+class TestIdleSession:
+    """Counted from the end of the access token issued beside the refresh token,
+    with SESSION_IDLE_SLACK_MINUTES on top."""
+
+    WINDOW = ACCESS_TOKEN_EXPIRE_MINUTES + 10 + SESSION_IDLE_SLACK_MINUTES
+
+    @pytest.fixture(autouse=True)
+    def timeout(self, db, plain_login):
+        row = get_master_settings(db) or make_system_setting(db)
+        saved = row.idle_timeout_minutes
+        row.idle_timeout_minutes = 10
+        db.commit()
+        yield row
+        row.idle_timeout_minutes = saved
+        db.commit()
+
+    def _refresh(self, client, username, *, minutes_ago):
+        claims = {"sub": username, "type": "refresh", "jti": str(uuid.uuid4()), "exp": 4102444800}
+        if minutes_ago is not None:
+            claims["iat"] = local_timestamp(local_now()) - minutes_ago * 60
+        client.cookies.clear()
+        client.cookies.set("refresh_token", jwt.encode(claims, SECRET_KEY, algorithm=ALGORITHM))
+        return client.post("/auth/refresh")
+
+    @pytest.mark.parametrize("minutes_ago, status", [
+        (1, 200), (WINDOW - 1, 200), (WINDOW + 1, 401), (60 * 60, 401),
+    ])
+    def test_the_window(self, db, client, minutes_ago, status):
+        user, _ = _account(db)
+
+        r = self._refresh(client, user.username, minutes_ago=minutes_ago)
+
+        assert r.status_code == status
+        if status == 401:
+            assert "idle" in r.json()["detail"]
+
+    def test_it_follows_the_sites_setting(self, db, client, timeout):
+        user, _ = _account(db)
+        timeout.idle_timeout_minutes = 60
+        db.commit()
+
+        assert self._refresh(client, user.username, minutes_ago=self.WINDOW + 49).status_code == 200
+        assert self._refresh(client, user.username, minutes_ago=self.WINDOW + 51).status_code == 401
+
+    def test_a_token_that_does_not_say_when_it_was_issued(self, db, client):
+        user, _ = _account(db)
+        assert self._refresh(client, user.username, minutes_ago=None).status_code == 401
 
 
 class TestPasswordChangeDue:

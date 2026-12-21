@@ -3,11 +3,13 @@ from sqlalchemy.orm import Session
 from sqlalchemy import desc, func as sql_func
 from app.utils.time import local_now
 from app.utils.consult_lock import assert_consult_not_locked
+from app.utils.diagnosis_lock import closed_case_error, is_closed, split_update_of_closed_case
 from app.utils.signatures import reconcile_signatures
-from app.models.system_setting import SystemSetting
+from app.crud.system_setting import get_master_settings
 
 from app.models.nongyne_diagnosis import NongyneDiagnosis
 from app.models.nongyne_cyto_case import NongyneCytologyCase
+from app.models.nongyne_cyto_report import NongyneCytoReport
 from app.models.patient import Patient
 from app.models.organization import Hospital
 from app.schemas.nongyne_diagnosis import (
@@ -38,11 +40,33 @@ def get_current_diagnosis(db: Session, case_id: int):
         .first()
     )
 
+def _went_out(db: Session, row: NongyneDiagnosis) -> bool:
+    """Whether a published report was built with this entry on record. An
+    addendum is written while the case still says "published", so the status of
+    the case cannot tell its open entry from the ones already reported."""
+    published_at = (
+        db.query(sql_func.max(NongyneCytoReport.published_at))
+        .filter(NongyneCytoReport.case_id == row.case_id, NongyneCytoReport.status == "published")
+        .scalar()
+    )
+    if published_at is None:
+        return row.status == "signed"
+    return row.created_at <= published_at
+
+
+def _assert_accepts_new_entry(case) -> None:
+    """A published case takes an addendum; one that is cancelled or waiting for
+    approval takes nothing."""
+    if is_closed(case, "nongyne") and (case.is_cancelled or case.status != "published"):
+        raise closed_case_error(case, "")
+
+
 def create_nongyne_diagnosis(
     db: Session, obj_in: NongyneDiagnosisCreate, actor_id: int | None = None
 ):
     case = db.query(NongyneCytologyCase).filter(NongyneCytologyCase.id == obj_in.case_id).first()
     assert_consult_not_locked(case)
+    _assert_accepts_new_entry(case)
 
     if obj_in.diagnosis_order is not None:
         diagnosis_order = obj_in.diagnosis_order
@@ -78,7 +102,7 @@ def verify_signers_on_save(db: Session, signers, on_record, actor_id):
     Returns the signers to store (unchanged when the setting is off)."""
     if signers is None:
         return signers
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     if not (settings and settings.require_all_non_gyne_sign):
         return signers
     return reconcile_signatures(signers, on_record, actor_id, local_now().isoformat())
@@ -96,6 +120,13 @@ def update_nongyne_diagnosis(
             db, update_data["signers"], db_obj.signers, actor_id
         )
 
+    if is_closed(case, "nongyne") and (
+        case.is_cancelled or case.status != "published" or _went_out(db, db_obj)
+    ):
+        update_data, refused = split_update_of_closed_case(case, db_obj, update_data)
+        if refused:
+            raise closed_case_error(case, "Start a new report (addendum) to correct it.")
+
     for field, value in update_data.items():
         setattr(db_obj, field, value)
 
@@ -112,6 +143,9 @@ def revise_nongyne_diagnosis(db: Session, old_diag_id: int, obj_in: NongyneDiagn
     old_diag = get_nongyne_diagnosis_by_id(db, old_diag_id)
     if not old_diag:
         return None
+    case = db.query(NongyneCytologyCase).filter(NongyneCytologyCase.id == old_diag.case_id).first()
+    assert_consult_not_locked(case)
+    _assert_accepts_new_entry(case)
 
     # Retire all current versions for this case
     db.query(NongyneDiagnosis).filter(

@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.models.gyne_cyto_stain import GyneCytologyStain
 from app.models.anatomical_pathology_test import AnatomicalPathologyTest
 from app.schemas.gyne_cyto_stain import GyneStainCreate, GyneStainUpdate
-from app.models.system_setting import SystemSetting
+from app.crud.system_setting import get_master_settings
 
 logger = logging.getLogger(__name__)
 from app.models.gyne_cyto_stain import GyneStainRun, GyneStainRunDetail
@@ -48,7 +48,7 @@ def auto_create_default_stain(db: Session, case_id: int):
     สร้างสไลด์ใบแรกโดยอ้างอิงจาก System Settings (Source of Truth)
     ถ้าไม่ได้ตั้งค่าไว้ จะ fallback ไปหา PAP_ROUTINE จาก system_code
     """
-    setting = db.query(SystemSetting).first()
+    setting = get_master_settings(db)
 
     test_id = None
     if setting and setting.default_gyne_test_id:

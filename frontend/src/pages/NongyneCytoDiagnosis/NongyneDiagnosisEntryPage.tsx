@@ -64,6 +64,7 @@ import NongyneCytologyImageCaptureModal from "./components/NongyneCytologyImageC
 import NongyneFinalizedResultCard from "./components/NongyneFinalizedResultCard";
 import NongyneCytologyImageGrid from "./components/NongyneCytologyImageGrid";
 import logger from "../../utils/logger";
+import { getErrorDetail } from "../../utils/errorHandler";
 import CytoCorrelationManager from "../../components/CytoCorrelationManager";
 import SimpleTiptapEditor from "../../components/Editors/SimpleTiptapEditor";
 import DiagnosticTemplateSystem from "../Pathologist/SurgicalDiagnosticTemplate/DiagnosticTemplateSystem";
@@ -432,7 +433,7 @@ const NongyneDiagnosisEntryPage: React.FC<NongyneDiagnosisEntryPageProps> = (
       fetchDiagnosis();
     } catch (err) {
       logger.error(err);
-      message.error("Failed to save.");
+      message.error(getErrorDetail(err) ?? "Failed to save.");
     } finally {
       setSubmitting(false);
     }

@@ -84,7 +84,7 @@ def _build_footer_barcode(db: Session, report) -> dict:
     them — see the surgical footer's comment on why CSS must not size it.
     """
     from app.models.gyne_cyto_case import GyneCytologyCase
-    from app.models.system_setting import SystemSetting
+    from app.crud.system_setting import get_master_settings
     from app.services.barcode_service import (
         generate_report_footer_barcode,
         has_scannable_visit,
@@ -94,7 +94,7 @@ def _build_footer_barcode(db: Session, report) -> dict:
     if not has_scannable_visit(case):
         return {}
 
-    setting = db.query(SystemSetting).first()
+    setting = get_master_settings(db)
     barcode_value = build_gyne_barcode_value(
         case,
         report,
@@ -368,7 +368,7 @@ def update_gyne_print_status(report_id: int, payload: dict, db: Session = Depend
 
 @router.post("/barcode-pdf", dependencies=[Depends(CAN_READ_GYNE_CYTO_REPORT)])
 def generate_gyne_barcode_pdf(payload: dict, db: Session = Depends(get_db)):
-    from app.models.system_setting import SystemSetting
+    from app.crud.system_setting import get_master_settings
     from app.services.barcode_service import generate_code39_base64_img
     from app.services.pdf_service import generate_pdf_blob
 
@@ -378,7 +378,7 @@ def generate_gyne_barcode_pdf(payload: dict, db: Session = Depends(get_db)):
 
     from app.models.gyne_cyto_case import GyneCytologyCase
 
-    setting = db.query(SystemSetting).first()
+    setting = get_master_settings(db)
     type_code = (setting.barcode_gyne_type_code or "09") if setting else "09"
     opd_prefix = (setting.barcode_opd_prefix or "2") if setting else "2"
     ipd_prefix = (setting.barcode_ipd_prefix or "3") if setting else "3"

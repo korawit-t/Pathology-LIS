@@ -9,7 +9,7 @@ from app.db.his_database import get_his_session_direct
 from app.his_adapters import HisFeature, get_his_adapter_or_none
 from app.models.notification_channel import NotificationChannel
 from app.models.scheduled_notification_state import ScheduledNotificationState
-from app.models.system_setting import SystemSetting
+from app.crud.system_setting import get_master_settings
 from app.crud import scheduled_notification_rule as scheduled_rule_crud
 from app.crud import surgical_block_stain as surgical_block_stain_crud
 from app.services.notification_service import broadcast_to_channels
@@ -34,7 +34,7 @@ def _get_scheduled_times() -> List[str]:
     unset, empty, or containing malformed entries."""
     db = SessionLocal()
     try:
-        row = db.query(SystemSetting).filter(SystemSetting.hospital_slug == "master").first()
+        row = get_master_settings(db)
         times = row.scheduled_notification_times if row else None
         valid = [t for t in (times or []) if isinstance(t, str) and _TIME_RE.match(t)]
         return sorted(set(valid)) or _DEFAULT_TIMES

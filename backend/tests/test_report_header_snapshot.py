@@ -24,6 +24,7 @@ from app.crud.surgical_report import (
     resolve_report_logo,
 )
 from app.crud.surgical_report_builder import prepare_report_data
+from app.crud.system_setting import get_master_settings
 from app.models.system_setting import SystemSetting
 from app.services import pdf_service
 
@@ -92,7 +93,7 @@ def _data_uri(rel):
 
 
 def _change_settings(db, **values):
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     for key, value in values.items():
         setattr(settings, key, value)
     db.commit()

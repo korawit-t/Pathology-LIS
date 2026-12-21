@@ -10,7 +10,7 @@ from app.crud import legacy_report as legacy_report_crud
 from app.models.legacy_surgical_report import LegacySurgicalReport
 from app.models.legacy_gyne_cyto_report import LegacyGyneCytoReport
 from app.models.legacy_nongyne_cyto_report import LegacyNongyneCytoReport
-from app.models.system_setting import SystemSetting
+from app.crud.system_setting import get_master_settings
 from app.utils.storage_paths import find_for_report
 from app.utils.time import local_now
 from app.dependencies.auth import InternalStaffOnly, get_current_user, assert_hospital_scoped_access
@@ -64,7 +64,7 @@ def _build_legacy_pdf_data(report, db: Session) -> dict:
         }]
 
     # Lab settings
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     if settings:
         data["lab_name_snapshot"] = settings.lab_name_th or ""
         data["lab_name_en_snapshot"] = settings.lab_name_en or settings.lab_name_th or ""
@@ -166,7 +166,7 @@ def get_legacy_surgical_pdf(report_id: int, db: Session = Depends(get_db), curre
         raise HTTPException(status_code=404, detail="Not found")
     assert_hospital_scoped_access(current_user, report.hospital_id)
     data = _build_legacy_pdf_data(report, db)
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     template = f"reports/{settings.surgical_report_template or 'surgical_report_template.html'}" if settings else "reports/surgical_report_template.html"
     from app.services import pdf_service
     blob = pdf_service.generate_pdf_blob(data, template_name=template, is_preview=False)
@@ -225,7 +225,7 @@ def get_legacy_gyne_pdf(report_id: int, db: Session = Depends(get_db), current_u
         raise HTTPException(status_code=404, detail="Not found")
     assert_hospital_scoped_access(current_user, report.hospital_id)
     data = _build_legacy_pdf_data(report, db)
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     template = f"reports/{settings.gyne_report_template or 'gyne_cyto_report_template.html'}" if settings else "reports/gyne_cyto_report_template.html"
     from app.services import pdf_service
     blob = pdf_service.generate_pdf_blob(data, template_name=template, is_preview=False)
@@ -284,7 +284,7 @@ def get_legacy_nongyne_pdf(report_id: int, db: Session = Depends(get_db), curren
         raise HTTPException(status_code=404, detail="Not found")
     assert_hospital_scoped_access(current_user, report.hospital_id)
     data = _build_legacy_pdf_data(report, db)
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     template = f"reports/{settings.nongyne_report_template or 'nongyne_cyto_report_template.html'}" if settings else "reports/nongyne_cyto_report_template.html"
     from app.services import pdf_service
     blob = pdf_service.generate_pdf_blob(data, template_name=template, is_preview=False)

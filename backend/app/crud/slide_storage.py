@@ -9,7 +9,7 @@ from app.models.surgical_specimen import SurgicalSpecimen
 from app.models.anatomical_pathology_test import AnatomicalPathologyTest
 from app.models.gyne_cyto_stain import GyneCytologyStain
 from app.models.nongyne_cyto_stain import NongyneCytologyStain
-from app.models.system_setting import SystemSetting
+from app.crud.system_setting import get_master_settings
 from app.utils.disposal_guard import assert_cases_done
 from app.utils.stain_filters import SPECIAL_STAIN_CATEGORIES
 from app.utils.time import local_now
@@ -46,9 +46,7 @@ def _lab_code(db: Session) -> Optional[str]:
     """The namespace the sticker printer stamps into a slide's QR. Read per
     tree build rather than cached — it is a settings value, and a scan has to
     be matched against whatever is current."""
-    master = (
-        db.query(SystemSetting).filter(SystemSetting.hospital_slug == "master").first()
-    )
+    master = get_master_settings(db)
     return master.lab_code if master else None
 
 

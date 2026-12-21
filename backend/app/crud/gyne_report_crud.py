@@ -5,7 +5,7 @@ from app.models.gyne_cyto_case import GyneCytologyCase
 from app.models.cyto_approval_log import CytoReportAuditLog
 from app.crud.gyne_qc_guard import QC_BYPASS_BLOCKED, assert_not_awaiting_qc, deny
 from app.crud.gyne_cyto_report import outstanding_signatures_detail
-from app.models.system_setting import SystemSetting
+from app.crud.system_setting import get_master_settings
 from app.models.user import User
 from app.schemas.report_approval import ReportApproveRequest
 from app.utils.report_approval import APPROVE_ACTIONS, REJECT_ACTIONS, assert_awaiting_approval
@@ -57,7 +57,7 @@ def process_gyne_report_approval(
     # If the user wants audit logs for Gyne, we should create a GyneReportApprovalLog table.
 
     if action in APPROVE_ACTIONS:
-        settings = db.query(SystemSetting).first()
+        settings = get_master_settings(db)
         if settings and settings.require_all_gyne_sign:
             pending = (
                 db.query(GyneReportSigner)

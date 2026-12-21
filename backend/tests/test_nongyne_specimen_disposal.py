@@ -17,6 +17,7 @@ from passlib.context import CryptContext
 from app.models.nongyne_cyto_case import NongyneCytologyCase
 from app.models.specimen_disposal_batch import SpecimenDisposalBatch
 from app.models.specimen_template import SpecimenTemplate
+from app.crud.system_setting import get_master_settings
 from app.models.system_setting import SystemSetting
 from app.models.user import User
 from app.utils.time import local_now
@@ -57,7 +58,7 @@ def _login(client, user, password):
 def retention_setting(db):
     """Pin the retention rule so the gate tests don't depend on whatever the
     settings row happens to hold from an earlier test in the same run."""
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     if not settings:
         settings = SystemSetting(hospital_slug="master")
         db.add(settings)

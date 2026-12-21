@@ -153,8 +153,8 @@ def read_runs(db: Session = Depends(get_db), skip: int = 0, limit: int = 20):
 def print_nongyne_run_stickers(
     run_id: int, db: Session = Depends(get_db), current_user=Depends(get_current_user)
 ):
-    from app.models.system_setting import SystemSetting as SystemSettingModel
-    master = db.query(SystemSettingModel).filter(SystemSettingModel.hospital_slug == "master").first()
+    from app.crud.system_setting import get_master_settings
+    master = get_master_settings(db)
     sticker_w = float(master.sticker_width_cm or 2.0) if master else 2.0
     sticker_h = float(master.sticker_height_cm or 2.0) if master else 2.0
     sticker_orient = (master.sticker_orientation or "portrait") if master else "portrait"

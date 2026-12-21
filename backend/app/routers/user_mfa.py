@@ -34,7 +34,7 @@ from app.crud import user_trusted_device as device_crud
 from app.db.database import get_db
 from app.dependencies.auth import get_current_active_user
 from app.models.audit_log import AuditLog
-from app.models.system_setting import SystemSetting
+from app.crud.system_setting import get_master_settings
 from app.models.user import User
 from app.schemas.user_mfa import (
     MfaConfirmRequest,
@@ -340,7 +340,7 @@ def step_up(
     # The site's configured window, so a grant lasts exactly as long as Security
     # settings says. Falls back to the env default when the setting is 0 — the
     # guard is off in that case, and a grant nobody checks may as well be short.
-    settings = db.query(SystemSetting).first()
+    settings = get_master_settings(db)
     minutes = step_up_dep.step_up_minutes(settings) or STEP_UP_EXPIRE_MINUTES
     token, _expires = create_step_up_token(
         uid=user.id, access_jti=jti, minutes=minutes
