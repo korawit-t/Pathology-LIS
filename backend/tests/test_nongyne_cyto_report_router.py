@@ -206,9 +206,9 @@ class TestPrintStatusAndMarkRead:
         # accept any report id from any account.
         registrar, _ = admin_user
         pathologist, _ = pathologist_user
-        _, report = make_pending_nongyne_report(db, registrar_id=registrar.id, pathologist_id=pathologist.id)
+        case, report = make_pending_nongyne_report(db, registrar_id=registrar.id, pathologist_id=pathologist.id)
         own, other = make_hospital(db), make_hospital(db)
-        report.hospital_id = own.id
+        case.hospital_id = own.id
         db.commit()
 
         for hospital, expected in ((other, 403), (own, 200)):

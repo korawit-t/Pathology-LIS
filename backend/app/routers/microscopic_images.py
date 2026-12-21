@@ -126,6 +126,24 @@ def get_images_by_case(
     return images
 
 
+def _assert_same_case(db: Session, from_specimen_id: int, to_specimen_id: Optional[int]) -> None:
+    def case_of(specimen_id):
+        return (
+            db.query(SurgicalSpecimen.case_id)
+            .filter(SurgicalSpecimen.id == specimen_id)
+            .scalar()
+        )
+
+    target_case = case_of(to_specimen_id) if to_specimen_id is not None else None
+    if target_case is None:
+        raise HTTPException(status_code=404, detail="Specimen not found")
+    if target_case != case_of(from_specimen_id):
+        raise HTTPException(
+            status_code=400,
+            detail="An image can only be moved between specimens of the same case.",
+        )
+
+
 @router.patch("/{image_id}", response_model=MicroscopicImageResponse)
 def update_micro_image(
     image_id: int,
@@ -145,6 +163,11 @@ def update_micro_image(
 
     # 2. เตรียมข้อมูลที่จะ Update (กรองเอาเฉพาะฟิลด์ที่ส่งมา)
     update_data = image_in.model_dump(exclude_unset=True)
+
+    # 🔒 ย้ายรูปได้เฉพาะระหว่างชิ้นเนื้อในเคสเดียวกัน ข้ามเคสคือย้ายไปใส่
+    # รายงานของผู้ป่วยอีกคน ซึ่งอาจเซ็นออกไปแล้ว
+    if "specimen_id" in update_data:
+        _assert_same_case(db, db_image.specimen_id, update_data["specimen_id"])
 
     # 3. วนลูป Update ฟิลด์ใน Database Object
     for field, value in update_data.items():

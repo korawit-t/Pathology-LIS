@@ -17,6 +17,7 @@ from PIL import Image
 import app.core.config as config
 
 from app.models.surgical_diagnosis import SurgicalDiagnosis
+from app.models.surgical_specimen import SurgicalSpecimen
 
 from tests.factories import make_signable_case
 
@@ -103,6 +104,56 @@ class TestListUpdateDelete:
 
     def test_delete_missing_returns_404(self, pathologist_client):
         assert pathologist_client.delete("/microscopic-images/999999").status_code == 404
+
+
+class TestMoveBetweenSpecimens:
+    """PATCH specimen_id files an image under another specimen of the case.
+    Only the image's current case was checked, so it could land in another
+    patient's signed-out report."""
+
+    def _image(self, client, specimen_id):
+        return client.post(
+            f"/microscopic-images/{specimen_id}",
+            files={"file": ("test.png", _png_bytes(), "image/png")},
+        ).json()["id"]
+
+    def test_within_the_case(self, db, pathologist_client, admin_user, tmp_path, monkeypatch):
+        _patch_storage(monkeypatch, tmp_path)
+        case, specimen = make_signable_case(db, registrar_id=admin_user[0].id)
+        other = SurgicalSpecimen(case_id=case.id, specimen_label="B", specimen_name="Other")
+        db.add(other)
+        db.commit()
+        image_id = self._image(pathologist_client, specimen.id)
+
+        r = pathologist_client.patch(f"/microscopic-images/{image_id}", json={"specimen_id": other.id})
+
+        assert r.status_code == 200
+        assert r.json()["specimen_id"] == other.id
+
+    def test_not_into_another_case(self, db, pathologist_client, admin_user, tmp_path, monkeypatch):
+        _patch_storage(monkeypatch, tmp_path)
+        _, specimen = make_signable_case(db, registrar_id=admin_user[0].id)
+        signed_case, target = make_signable_case(db, registrar_id=admin_user[0].id)
+        signed_case.status = "signed out"
+        db.commit()
+        image_id = self._image(pathologist_client, specimen.id)
+
+        r = pathologist_client.patch(
+            f"/microscopic-images/{image_id}", json={"specimen_id": target.id, "description": "x"}
+        )
+
+        assert r.status_code == 400
+        assert pathologist_client.get(f"/microscopic-images/specimen/{target.id}").json() == []
+        assert len(pathologist_client.get(f"/microscopic-images/specimen/{specimen.id}").json()) == 1
+
+    def test_not_to_a_missing_specimen(self, db, pathologist_client, admin_user, tmp_path, monkeypatch):
+        _patch_storage(monkeypatch, tmp_path)
+        _, specimen = make_signable_case(db, registrar_id=admin_user[0].id)
+        image_id = self._image(pathologist_client, specimen.id)
+
+        for specimen_id in (999999, None):
+            r = pathologist_client.patch(f"/microscopic-images/{image_id}", json={"specimen_id": specimen_id})
+            assert r.status_code == 404
 
 
 def test_requires_authentication(client):

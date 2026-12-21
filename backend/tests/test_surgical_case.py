@@ -230,6 +230,22 @@ class TestListHospitalCases:
         assert live_entry["status"] == "grossed"
         assert live_entry["report_id"] is None
 
+    def test_a_published_report_without_a_case_hides_no_live_case(self, db, admin_user):
+        # case_id is nullable (migrated reports): NOT IN over a NULL is never true
+        from app.models.surgical_report import ReportStatus, SurgicalReport
+        from tests.factories import make_hospital
+        hospital = make_hospital(db)
+        case = make_bare_case(db, registrar_id=admin_user[0].id, hospital=hospital)
+        case.status = "grossed"
+        db.add(SurgicalReport(
+            case_id=None, hospital_id=hospital.id, accession_no="MIGRATED-1", status=ReportStatus.PUBLISHED,
+        ))
+        db.commit()
+
+        result = list_hospital_cases(db, page=1, size=1000, hospital_ids=[hospital.id])
+
+        assert [i["accession_no"] for i in result["items"]] == [case.accession_no, "MIGRATED-1"]
+
     def test_status_filter_in_progress_routes_to_live_query_only(self, db, admin_user):
         registrar, _ = admin_user
         from tests.factories import make_hospital

@@ -168,6 +168,17 @@ CAN_READ_IHC_TAT = RoleChecker(
 CAN_DELETE_CASE = RoleChecker(["admin"])
 CAN_CANCEL_CASE = RoleChecker(["admin", "lab_manager"])
 
+# --- รอบเครื่องเตรียมชิ้นเนื้อ (Tissue Processing) ---
+# ตรงกับ pagePermissions["tissue-processing"] ฝั่ง frontend — สร้าง แก้ และปิดรอบ
+# เปลี่ยนสถานะบล็อกกับเคส
+CAN_RUN_TISSUE_PROCESSING = RoleChecker(["admin", "lab_manager", "gross", "histo"])
+
+# --- การส่งสไลด์ให้พยาธิแพทย์ (Slide Dispatch) ---
+# ตรงกับ pagePermissions["slide-dispatch"] ฝั่ง frontend — สร้างและยกเลิกใบส่ง
+# เปลี่ยนสถานะเคสกับพยาธิแพทย์ประจำเคส จึงไม่ใช่ของเจ้าหน้าที่ทุกคน ส่วนการอ่าน
+# ใบส่งยังเปิดให้เจ้าหน้าที่ภายใน (พยาธิแพทย์ดูใบที่ส่งมาหาตัวเองใน My Worklist)
+CAN_DISPATCH_SLIDES = RoleChecker(["admin", "lab_manager", "histo"])
+
 # The whole audit trail, user rows included. Only the Audit Log page (admin)
 # reads it.
 CAN_READ_AUDIT_LOG = RoleChecker(["admin"])

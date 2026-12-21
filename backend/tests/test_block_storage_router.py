@@ -3,6 +3,7 @@ test_slide_storage_router.py's approach — the crud layer
 (app/crud/block_storage.py) already has thorough coverage in
 test_block_storage.py, so this is auth/wiring only."""
 
+from app.utils.time import local_now
 from tests.factories import make_signable_case, make_block
 
 
@@ -19,6 +20,7 @@ class TestBatchStorageAndDispose:
         registrar, _ = admin_user
         histo, _ = staff_user
         case, specimen = make_signable_case(db, registrar_id=registrar.id)
+        case.report_at = local_now()  # a block or slide waits for the report
         block = make_block(db, specimen.id, status="sectioned")
 
         created = staff_client.post(

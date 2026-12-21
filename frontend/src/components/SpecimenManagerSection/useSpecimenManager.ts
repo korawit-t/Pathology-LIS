@@ -4,12 +4,11 @@ import SpecimenTemplateService, {
   SpecimenTemplate,
 } from "../../services/specimenTemplateService";
 import SurgicalSpecimenService from "../../services/surgicalSpecimenService";
+import SurgicalCaseService from "../../services/surgicalCaseService";
 import logger from "../../utils/logger";
 import SystemSettingService from "../../services/systemSettingService";
 import {
   nextSpecimenLabel,
-  schemeOfLabels,
-  specimenLabelAt,
   type SurgicalLabelScheme,
 } from "../../utils/blockLabel";
 import type { Specimen } from "./SpecimenManagerSection";
@@ -116,20 +115,32 @@ export const useSpecimenManager = (
     }
   };
 
+  // Whether a delete re-labels the specimens after it depends on what has left
+  // the gross room, which only the backend knows, so read the labels back
+  // instead of guessing them.
+  const withServerLabels = async (list: Specimen[]): Promise<Specimen[]> => {
+    if (!activeCaseId || list.length === 0) return list;
+    try {
+      const fresh = await SurgicalCaseService.getCaseById(activeCaseId);
+      const labels = new Map((fresh.specimens ?? []).map((s) => [s.id, s.specimen_label]));
+      return list.map((spec) => ({
+        ...spec,
+        specimen_label: (spec.id && labels.get(spec.id)) || spec.specimen_label,
+      }));
+    } catch (err) {
+      logger.error("Failed to read specimen labels back after a delete", err);
+      message.warning("ลบแล้ว แต่โหลดป้ายชิ้นเนื้อล่าสุดไม่ได้ กรุณาเปิดเคสใหม่อีกครั้ง");
+      return list;
+    }
+  };
+
   const handleDelete = async (index: number, record: Specimen) => {
     if (!record.id) return;
     try {
       setLoading(true);
       await SurgicalSpecimenService.deleteSpecimen(record.id);
-      // Same re-labelling the backend does: in the case's own scheme
-      const scheme = schemeOfLabels(specimens.map((s) => s.specimen_label)) ?? labelScheme;
-      const updatedList = specimens
-        .filter((_, i) => i !== index)
-        .map((spec, i) => ({
-          ...spec,
-          specimen_label: specimenLabelAt(i, scheme),
-        }));
-      onSpecimensChange?.(updatedList);
+      const remaining = specimens.filter((_, i) => i !== index);
+      onSpecimensChange?.(await withServerLabels(remaining));
       message.success("ลบชิ้นเนื้อสำเร็จ");
     } catch (err: any) {
       message.error(err.response?.data?.detail || "ลบข้อมูลไม่สำเร็จ");

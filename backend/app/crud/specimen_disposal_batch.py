@@ -14,6 +14,7 @@ from app.models.specimen_disposal_batch import (
 from app.models.surgical_case import SurgicalCase
 from app.models.system_setting import SystemSetting
 from app.models.user import User
+from app.utils.disposal_guard import assert_no_pending_case
 from app.utils.time import local_now
 
 OPEN_STATUS = "PRINTED"
@@ -312,6 +313,10 @@ def confirm_batch_disposal(
             status_code=409,
             detail=f"ใบนี้อยู่ในสถานะ {batch.status} แล้ว ยืนยันซ้ำไม่ได้",
         )
+
+    # ตรวจตอนสร้างใบไปแล้ว แต่พยาธิแพทย์อาจตั้ง Pending หลังพิมพ์ใบ เพราะยังต้องใช้
+    # ชิ้นเนื้อ ใบยังเปิดอยู่: เคลียร์ Pending แล้วยืนยันได้ หรือยกเลิกใบแล้วสร้างใหม่
+    assert_no_pending_case(item.case for item in batch.items if item.case)
 
     now = local_now()
     for item in batch.items:

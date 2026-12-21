@@ -12,6 +12,7 @@ from app.crud.surgical_specimen import (
     update_specimen,
 )
 from app.schemas.surgical_specimen import SurgicalSpecimenUpdate, SurgicalSpecimenCreate
+from app.models.surgical_block_stain import SurgicalBlockStain
 from app.models.surgical_specimen import SurgicalSpecimen
 from app.models.tissue_processing import TissueProcessingItem
 from app.crud.sectioning import create_sectioning_run_batch
@@ -222,6 +223,62 @@ class TestDeleteSpecimen:
         assert result is True
         db.refresh(spec_c)
         assert spec_c.specimen_label == "B"  # re-labeled to fill the gap
+
+    def test_slides_already_made_keep_their_label(self, db, admin_user):
+        """Specimen A goes while B and C are stained: the glass says B1 = left
+        breast, so B must not become A and C must not become B."""
+        registrar, _ = admin_user
+        case, spec_a = make_signable_case(db, registrar_id=registrar.id)
+        spec_b = create_specimen(db, SurgicalSpecimenCreate(surgical_case_id=case.id, specimen_name="Left breast"), registrar.id)
+        spec_c = create_specimen(db, SurgicalSpecimenCreate(surgical_case_id=case.id, specimen_name="Right breast"), registrar.id)
+        block_b = make_block(db, spec_b.id, status="stained")
+        block_c = make_block(db, spec_c.id, status="stained")
+
+        assert delete_specimen(db, spec_a.id, registrar.id) is True
+
+        db.expire_all()
+        assert (block_b.block_code, block_b.specimen.specimen_name) == ("B1", "Left breast")
+        assert (block_c.block_code, block_c.specimen.specimen_name) == ("C1", "Right breast")
+        # ... and the next specimen doesn't take the free label either
+        added = create_specimen(db, SurgicalSpecimenCreate(surgical_case_id=case.id, specimen_name="Node"), registrar.id)
+        assert added.specimen_label == "D"
+
+    def test_refused_when_a_block_is_stained_without_a_processing_run(self, db, admin_user):
+        """Tissue-processing workflow off: there is no processing record to
+        look at, but the slide exists all the same."""
+        registrar, _ = admin_user
+        case, specimen = make_signable_case(db, registrar_id=registrar.id)
+        make_block(db, specimen.id, block_no=1)
+        stained = make_block(db, specimen.id, block_no=2, status="stained")
+
+        with pytest.raises(HTTPException) as exc:
+            delete_specimen(db, specimen.id, registrar.id)
+
+        assert exc.value.status_code == 400
+        assert "Specimen A can't be deleted. Block A2 is already Stained" in exc.value.detail
+        db.expire_all()
+        assert stained.status == "stained"
+
+    def test_refused_when_a_sticker_is_printed(self, db, admin_user):
+        registrar, _ = admin_user
+        case, specimen = make_signable_case(db, registrar_id=registrar.id)
+        block = make_block(db, specimen.id)
+        db.add(SurgicalBlockStain(block_id=block.id, slide_no=1, status="pending", is_printed=True))
+        db.commit()
+
+        with pytest.raises(HTTPException) as exc:
+            delete_specimen(db, specimen.id, registrar.id)
+        assert exc.value.status_code == 400
+
+    def test_grossed_blocks_go_with_their_specimen(self, db, admin_user):
+        registrar, _ = admin_user
+        case, spec_a = make_signable_case(db, registrar_id=registrar.id)
+        spec_b = create_specimen(db, SurgicalSpecimenCreate(surgical_case_id=case.id, specimen_name="B"), registrar.id)
+        make_block(db, spec_a.id)
+
+        assert delete_specimen(db, spec_a.id, registrar.id) is True
+        db.refresh(spec_b)
+        assert spec_b.specimen_label == "A"
 
     def test_missing_specimen_returns_none(self, db, admin_user):
         registrar, _ = admin_user

@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from typing import List, Optional
+from app.utils.report_hospital import report_hospital_id
 from app.utils.time import local_now
 import io
 
@@ -199,7 +200,7 @@ def read_report(report_id: int, db: Session = Depends(get_db), current_user: Use
     report = get_report_by_id(db, report_id=report_id)
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
-    assert_hospital_scoped_access(current_user, report.hospital_id)
+    assert_hospital_scoped_access(current_user, report_hospital_id(report))
     assert_report_released(current_user, report)
     return report
 
@@ -260,7 +261,7 @@ def get_report_pdf(
     report = get_report_by_id(db, report_id=report_id)
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
-    assert_hospital_scoped_access(current_user, report.hospital_id)
+    assert_hospital_scoped_access(current_user, report_hospital_id(report))
     assert_report_released(current_user, report)
 
     data = get_nongyne_snapshot_pdf_data(db, report)
@@ -387,7 +388,7 @@ def mark_nongyne_report_read(report_id: int, db: Session = Depends(get_db), curr
     report = db.query(NongyneCytoReport).filter(NongyneCytoReport.id == report_id).first()
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
-    assert_hospital_scoped_access(current_user, report.hospital_id)
+    assert_hospital_scoped_access(current_user, report_hospital_id(report))
     if not report.is_read:
         report.is_read = True
         report.read_at = local_now()

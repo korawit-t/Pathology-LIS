@@ -33,6 +33,12 @@ const phaseRows: PhaseRow[] = [
     inGross: "เรียงใหม่ให้ต่อกันเสมอ",
     afterGross: "ตาม setting “When a Block Is Deleted”",
   },
+  {
+    key: "delete-specimen",
+    action: "ลบชิ้นเนื้อ",
+    inGross: "เรียงใหม่ให้ต่อกันเสมอ",
+    afterGross: "ชิ้นที่เหลือใช้ label เดิม ไม่มีอะไรเลื่อน",
+  },
 ];
 
 // Labels in a monospace face; Thai explanations stay in the body font, which
@@ -159,6 +165,10 @@ const HelpBody: React.FC = () => (
     <ul style={{ paddingLeft: 20, marginTop: 12, marginBottom: 0 }}>
       <li>ลบ block ตัวสุดท้าย: block ที่เพิ่มถัดไปได้เลขหรือตัวอักษรนั้นกลับมาใช้ ทั้งสองโหมด</li>
       <li>แบบ 1 / A: setting นี้มีผลหลังออกจากห้อง gross เท่านั้น ก่อนนั้นเรียงใหม่ให้ต่อกันเสมอ</li>
+      <li>
+        ลบชิ้นเนื้อหลังออกจากห้อง gross (ทั้งสองแบบ): label ของชิ้นและ block ที่เหลือไม่เปลี่ยน
+        ไม่ว่า setting นี้จะเป็นอะไร และชิ้นที่มี block เข้าแลปหรือพิมพ์สติกเกอร์แล้วลบไม่ได้
+      </li>
       <li>
         แบบ 1 / A แนะนำ <Text strong>Keep the gap</Text> เพราะ Renumber จะเปลี่ยนชื่อ block
         ของชิ้นอื่นที่ส่งเข้าแลปไปแล้ว ทำให้ตลับและสไลด์จริงไม่ตรงกับในระบบ

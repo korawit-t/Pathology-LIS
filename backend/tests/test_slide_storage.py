@@ -1,6 +1,11 @@
 """Tests for app/crud/slide_storage.py — slide storage/dispose lifecycle
 across Surgical (H&E/IHC/Special), Gyne, and NonGyne stains."""
 
+from datetime import datetime
+
+import pytest
+from fastapi import HTTPException
+
 from app.crud.slide_storage import (
     generate_slide_storage_run_number,
     get_pending_storage_slides_tree,
@@ -8,6 +13,7 @@ from app.crud.slide_storage import (
     get_pending_nongyne_slides_tree,
     create_slide_storage_run_batch,
     dispose_slide_details,
+    dispose_slide_runs,
     delete_slide_storage_run,
 )
 from app.schemas.slide_storage import SlideStorageRunCreateBatch, SlideStorageDetailCreate
@@ -19,8 +25,12 @@ from app.utils.slide_barcode import (
     slide_label_code,
 )
 from app.models.slide_storage import SlideStorageDetail, SlideStorageRun
+from app.utils.time import local_now
 from app.crud.gyne_cyto_stain import create_stain as create_gyne_stain
 from app.schemas.gyne_cyto_stain import GyneStainCreate
+from app.crud.nongyne_cyto_stain import create_stain as create_nongyne_stain
+from app.schemas.nongyne_cyto_stain import NongyneStainCreate
+from app.models.surgical_report import ReportStatus, SurgicalReport
 
 from tests.factories import (
     make_signable_case,
@@ -28,6 +38,7 @@ from tests.factories import (
     make_block_stain,
     make_anatomical_pathology_test,
     make_bare_gyne_case,
+    make_bare_nongyne_case,
 )
 
 
@@ -303,6 +314,8 @@ class TestDisposeAndDeleteSlideStorage:
             db, SlideStorageRunCreateBatch(user_id=registrar.id, items=[SlideStorageDetailCreate(stain_id=stain.id)])
         )
         detail = db.query(SlideStorageDetail).filter(SlideStorageDetail.run_id == run.id).first()
+        case.report_at = local_now()
+        db.commit()
 
         result = dispose_slide_details(db, [detail.id], user_id=registrar.id)
 
@@ -326,3 +339,66 @@ class TestDisposeAndDeleteSlideStorage:
 
     def test_delete_missing_run_returns_false(self, db):
         assert delete_slide_storage_run(db, 999999) is False
+
+
+def _stored_slide(db, user_id, kind):
+    """(case, its storage detail) for a stored slide of each kind of case."""
+    test = make_anatomical_pathology_test(db)
+    if kind == "H&E":
+        case, specimen = make_signable_case(db, registrar_id=user_id)
+        stain = make_block_stain(db, make_block(db, specimen.id).id, test_id=test.id, status="stained")
+    elif kind == "Gyne":
+        case = make_bare_gyne_case(db, registrar_id=user_id)
+        stain = create_gyne_stain(db, GyneStainCreate(case_id=case.id, test_id=test.id, status="stained"))
+    else:
+        case = make_bare_nongyne_case(db, registrar_id=user_id)
+        stain = create_nongyne_stain(db, NongyneStainCreate(case_id=case.id, test_id=test.id, status="stained"))
+    run = create_slide_storage_run_batch(
+        db,
+        SlideStorageRunCreateBatch(
+            user_id=user_id, stain_category=kind, items=[SlideStorageDetailCreate(stain_id=stain.id)]
+        ),
+    )
+    return case, db.query(SlideStorageDetail).filter_by(run_id=run.id).one()
+
+
+@pytest.mark.parametrize("kind", ["H&E", "Gyne", "NonGyne"])
+class TestWhatMayBeDisposed:
+    def test_only_once_the_report_is_out(self, db, admin_user, kind):
+        user_id = admin_user[0].id
+        case, detail = _stored_slide(db, user_id, kind)
+
+        for dispose, target in ((dispose_slide_details, detail.id), (dispose_slide_runs, detail.run_id)):
+            with pytest.raises(HTTPException) as exc:
+                dispose(db, [target], user_id)
+            assert exc.value.status_code == 400
+            assert case.accession_no in exc.value.detail
+
+        case.report_at = datetime(2026, 1, 5)
+        db.commit()
+        assert dispose_slide_details(db, [detail.id], user_id)[0].discard_status is True
+
+    def test_a_run_with_a_disposed_slide_cannot_be_deleted(self, db, admin_user, kind):
+        case, detail = _stored_slide(db, admin_user[0].id, kind)
+        case.report_at = datetime(2026, 1, 5)
+        db.commit()
+        dispose_slide_details(db, [detail.id], admin_user[0].id)
+
+        with pytest.raises(HTTPException) as exc:
+            delete_slide_storage_run(db, detail.run_id)
+
+        assert exc.value.status_code == 409
+        db.refresh(detail)
+        assert detail.discard_by_id == admin_user[0].id
+
+
+def test_a_published_report_counts_without_report_at(db, admin_user):
+    """Cases from before report_at was stamped on the case."""
+    case, detail = _stored_slide(db, admin_user[0].id, "H&E")
+    db.add(SurgicalReport(
+        case_id=case.id, hospital_id=case.hospital_id, accession_no=case.accession_no,
+        status=ReportStatus.PUBLISHED,
+    ))
+    db.commit()
+
+    assert dispose_slide_details(db, [detail.id], admin_user[0].id)[0].discard_status is True

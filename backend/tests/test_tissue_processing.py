@@ -2,6 +2,7 @@
 grossed-status guard on run creation, the block_ids diff logic in update_run,
 and complete_processing_run's processed/missing block handling."""
 
+import uuid
 from datetime import datetime
 
 import pytest
@@ -28,6 +29,7 @@ from app.schemas.tissue_processing import (
 from app.models.tissue_processing import TissueProcessingRun, TissueProcessingItem
 from app.models.surgical_block import SurgicalBlock
 
+from tests.conftest import _make_user
 from tests.factories import make_signable_case, make_block
 
 
@@ -138,6 +140,100 @@ class TestUpdateRun:
 
     def test_missing_run_returns_none(self, db):
         assert update_run(db, 999999, TissueProcessingRunEdit(remark="x")) is None
+
+    def test_only_a_grossed_block_can_be_added(self, db, admin_user):
+        run, _stored, _other = _completed_run(db, admin_user[0].id)
+        _case_, specimen = make_signable_case(db, registrar_id=admin_user[0].id)
+        waiting = make_block(db, specimen.id, block_no=1, status="grossed")
+        stained = make_block(db, specimen.id, block_no=2, status="stained")
+        open_run = _open_run(db, admin_user[0].id, waiting)
+
+        with pytest.raises(HTTPException) as exc:
+            update_run(db, open_run.id, TissueProcessingRunEdit(block_ids=[waiting.id, stained.id]))
+
+        assert exc.value.status_code == 400
+        db.rollback()
+        db.refresh(stained)
+        assert stained.status == "stained"
+
+
+def _open_run(db, user_id, *blocks):
+    return create_processing_run(
+        db,
+        TissueProcessingRunCreate(
+            processor_name="M1", program_name="P1", start_at=datetime.now(),
+            block_ids=[b.id for b in blocks], created_by_id=user_id,
+        ),
+    )
+
+
+def _completed_run(db, user_id):
+    """A completed run of two blocks that are in storage by now."""
+    _case_, specimen = make_signable_case(db, registrar_id=user_id)
+    blocks = [make_block(db, specimen.id, block_no=n, status="grossed") for n in (1, 2)]
+    run = _open_run(db, user_id, *blocks)
+    complete_processing_run(db, run.id, user_id)
+    for block in blocks:
+        block.status = "stored"
+    db.commit()
+    return run, blocks[0], blocks[1]
+
+
+class TestCompletedRun:
+    """Its blocks are embedded, cut or stored by now. Taking one out set it
+    back to "grossed" — and a grossed block can be deleted, even from a
+    signed-out case."""
+
+    def test_block_list_is_fixed(self, db, admin_user):
+        run, kept, dropped = _completed_run(db, admin_user[0].id)
+        _case_, specimen = make_signable_case(db, registrar_id=admin_user[0].id)
+        late = make_block(db, specimen.id, block_no=1, status="grossed")
+
+        for block_ids in ([kept.id], [kept.id, dropped.id, late.id]):
+            with pytest.raises(HTTPException) as exc:
+                update_run(db, run.id, TissueProcessingRunEdit(block_ids=block_ids))
+            assert exc.value.status_code == 400
+            db.rollback()
+
+        for block in (kept, dropped, late):
+            db.refresh(block)
+        assert [kept.status, dropped.status, late.status] == ["stored", "stored", "grossed"]
+
+    def test_the_rest_can_still_be_corrected(self, db, admin_user):
+        run, block1, block2 = _completed_run(db, admin_user[0].id)
+
+        updated = update_run(
+            db, run.id,
+            TissueProcessingRunEdit(remark="Machine name fixed", processor_name="M2", block_ids=[block2.id, block1.id]),
+        )
+
+        assert (updated.remark, updated.processor_name, updated.status) == ("Machine name fixed", "M2", "completed")
+
+    @pytest.mark.parametrize("status", ["completed", "processing"])
+    def test_cannot_be_completed_again_or_reopened(self, db, admin_user, status):
+        run, block1, _block2 = _completed_run(db, admin_user[0].id)
+
+        with pytest.raises(HTTPException) as exc:
+            update_run_status(db, run.id, status=status, user_id=admin_user[0].id, confirmed_block_ids=[])
+
+        assert exc.value.status_code == 400
+        db.rollback()
+        db.refresh(block1)
+        db.refresh(run)
+        assert (block1.status, run.status) == ("stored", "completed")
+
+
+class TestRunRoles:
+    """The Tissue Processing page's roles write; other internal staff read."""
+
+    def test_register_cannot_write_a_run(self, db, client, admin_user):
+        user, password = _make_user(db, f"u_{uuid.uuid4().hex[:10]}", "TestPass1!", ["register"])
+        client.post("/auth/login", data={"username": user.username, "password": password})
+        run, _b1, _b2 = _completed_run(db, admin_user[0].id)
+
+        assert client.patch(f"/tissue-processing/{run.id}", json={"remark": "x"}).status_code == 403
+        assert client.patch(f"/tissue-processing/{run.id}/status", json={"status": "completed"}).status_code == 403
+        assert client.get(f"/tissue-processing/{run.id}").status_code == 200
 
 
 class TestCompleteProcessingRun:

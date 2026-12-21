@@ -10,6 +10,7 @@ from app.models.anatomical_pathology_test import AnatomicalPathologyTest
 from app.models.gyne_cyto_stain import GyneCytologyStain
 from app.models.nongyne_cyto_stain import NongyneCytologyStain
 from app.models.system_setting import SystemSetting
+from app.utils.disposal_guard import assert_cases_done
 from app.utils.stain_filters import SPECIAL_STAIN_CATEGORIES
 from app.utils.time import local_now
 from app.utils.slide_barcode import (
@@ -485,9 +486,37 @@ def get_disposed_slide_details(db: Session, skip: int = 0, limit: int = 50, sear
     )
     return items, total
 
+def _cases_of(details) -> list:
+    """The case behind each stored slide, whichever of the three it is."""
+    cases = []
+    for d in details:
+        if d.stain and d.stain.block and d.stain.block.specimen:
+            cases.append(d.stain.block.specimen.case)
+        elif d.gyne_stain:
+            cases.append(d.gyne_stain.case)
+        elif d.nongyne_stain:
+            cases.append(d.nongyne_stain.case)
+    return cases
+
+
 def dispose_slide_details(db: Session, detail_ids: list, user_id: int):
+    details = (
+        db.query(SlideStorageDetail)
+        .options(*_slide_detail_options())
+        .filter(
+            SlideStorageDetail.id.in_(detail_ids),
+            # Already disposed: who did it and when stays as it was
+            SlideStorageDetail.discard_status.is_(False),
+        )
+        .all()
+    )
+    assert_cases_done(db, _cases_of(details))
+
     now = local_now()
-    db.query(SlideStorageDetail).filter(SlideStorageDetail.id.in_(detail_ids)).update(
+    db.query(SlideStorageDetail).filter(
+        SlideStorageDetail.id.in_([d.id for d in details]),
+        SlideStorageDetail.discard_status.is_(False),
+    ).update(
         {"discard_status": True, "discard_at": now, "discard_by_id": user_id},
         synchronize_session=False,
     )
@@ -513,8 +542,22 @@ def get_disposed_slide_runs(db: Session, skip: int = 0, limit: int = 50, stain_c
     return items, total
 
 def dispose_slide_runs(db: Session, run_ids: list, user_id: int):
+    details = (
+        db.query(SlideStorageDetail)
+        .join(SlideStorageRun, SlideStorageDetail.run_id == SlideStorageRun.id)
+        .options(*_slide_detail_options())
+        .filter(
+            SlideStorageDetail.run_id.in_(run_ids),
+            SlideStorageRun.discard_status.is_(False),
+        )
+        .all()
+    )
+    assert_cases_done(db, _cases_of(details))
+
     now = local_now()
-    db.query(SlideStorageRun).filter(SlideStorageRun.id.in_(run_ids)).update(
+    db.query(SlideStorageRun).filter(
+        SlideStorageRun.id.in_(run_ids), SlideStorageRun.discard_status.is_(False)
+    ).update(
         {"discard_status": True, "discard_at": now, "discard_by_id": user_id},
         synchronize_session=False,
     )
@@ -650,6 +693,12 @@ def update_slide_storage_run(db: Session, run_id: int, obj_in: SlideStorageRunUp
 def delete_slide_storage_run(db: Session, run_id: int):
     db_obj = db.query(SlideStorageRun).filter(SlideStorageRun.id == run_id).first()
     if db_obj:
+        if db_obj.discard_status or any(d.discard_status for d in db_obj.details):
+            # The rows are the only record of who disposed of a slide and when
+            raise HTTPException(
+                status_code=409,
+                detail="รอบการจัดเก็บนี้มีสไลด์ที่ถูกทำลายแล้ว ลบไม่ได้",
+            )
         db.query(SlideStorageDetail).filter(SlideStorageDetail.run_id == run_id).delete()
         db.delete(db_obj)
         db.commit()

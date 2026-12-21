@@ -7,7 +7,14 @@ The router itself requires login (dependencies=[Depends(get_current_user)]
 on the whole APIRouter) but has no role check anywhere — documented, not
 fixed, see the consolidated RBAC report."""
 
+from app.utils.time import local_now
 from tests.factories import make_signable_case, make_block, make_block_stain, make_anatomical_pathology_test
+
+
+def _report_case_of(db, stain):
+    """A slide is only disposed of once its case is reported."""
+    stain.block.specimen.case.report_at = local_now()
+    db.commit()
 
 
 class TestAuth:
@@ -23,6 +30,7 @@ class TestBatchStorageAndDispose:
         registrar, _ = admin_user
         histo, _ = staff_user
         case, specimen = make_signable_case(db, registrar_id=registrar.id)
+        case.report_at = local_now()  # a block or slide waits for the report
         block = make_block(db, specimen.id)
         test = make_anatomical_pathology_test(db)
         stain = make_block_stain(db, block.id, test_id=test.id, status="stained")
@@ -226,7 +234,9 @@ class TestEditStoredBatch:
         histo, _ = staff_user
         (a,) = self._stained_slides(db, registrar.id, 1)
         run = self._store(staff_client, histo.id, [a])
-        staff_client.post("/slide-storage/dispose-runs", json={"run_ids": [run["id"]]})
+        _report_case_of(db, a)
+        r = staff_client.post("/slide-storage/dispose-runs", json={"run_ids": [run["id"]]})
+        assert r.status_code == 200, r.text
 
         r = staff_client.patch(f"/slide-storage/runs/{run['id']}", json={"remark": "x"})
 
@@ -238,7 +248,9 @@ class TestEditStoredBatch:
         a, b = self._stained_slides(db, registrar.id, 2)
         run = self._store(staff_client, histo.id, [a, b])
         detail_a = next(d for d in run["details"] if d["stain_id"] == a.id)
-        staff_client.post("/slide-storage/dispose-slides", json={"detail_ids": [detail_a["id"]]})
+        _report_case_of(db, a)
+        r = staff_client.post("/slide-storage/dispose-slides", json={"detail_ids": [detail_a["id"]]})
+        assert r.status_code == 200, r.text
 
         moved = staff_client.patch(
             f"/slide-storage/runs/{run['id']}",

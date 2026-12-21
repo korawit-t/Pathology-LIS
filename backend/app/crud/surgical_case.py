@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import func, or_, and_, exists, select, case
 from fastapi import HTTPException, status
 from datetime import datetime, date
+from app.utils.report_hospital import report_in_hospitals
 from app.utils.time import local_now
 from app.models.surgical_case import SurgicalCase
 
@@ -560,7 +561,11 @@ def list_hospital_cases(
         from sqlalchemy import select as sa_select
         published_case_ids = (
             sa_select(SurgicalReport.case_id)
-            .where(SurgicalReport.status == "published")
+            .where(
+                SurgicalReport.status == "published",
+                # One NULL here makes NOT IN drop every case, for every hospital
+                SurgicalReport.case_id.isnot(None),
+            )
             .scalar_subquery()
         )
         q = (
@@ -615,7 +620,7 @@ def list_hospital_cases(
             )
         )
         if hospital_ids is not None:
-            q = q.filter(SurgicalReport.hospital_id.in_(hospital_ids))
+            q = q.filter(report_in_hospitals(SurgicalReport, hospital_ids))
         if search:
             s = f"%{search}%"
             q = q.filter(

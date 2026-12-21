@@ -507,6 +507,19 @@ class TestConfirm:
         # the person who signed the paper as ผู้ทิ้ง, not whoever clicked confirm
         assert case.discard_by_id == signers[0].id
 
+    def test_a_case_marked_pending_after_printing_stops_the_confirm(
+        self, as_cyto, as_approver, db, cyto_user, signers
+    ):
+        case, batch = self._open_batch(as_cyto, db, cyto_user, signers)
+        case.is_pending = True
+        db.commit()
+
+        r = as_approver().post(f"{BATCHES}/{batch['id']}/confirm", json={})
+
+        assert r.status_code == 400
+        db.refresh(case)
+        assert case.discard_status is not True
+
     def test_confirmed_case_moves_to_disposed_list(
         self, as_cyto, as_approver, db, cyto_user, signers
     ):

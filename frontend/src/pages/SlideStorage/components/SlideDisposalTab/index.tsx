@@ -189,8 +189,8 @@ const SlideDisposalTab: React.FC = () => {
           message.success(`ทำลาย ${selected.length} สไลด์เรียบร้อยแล้ว`);
           setSelectedSlides([]);
           fetchStored(storedPage, storedSearch, categoryFilter);
-        } catch {
-          message.error("ไม่สามารถทำลายสไลด์ได้");
+        } catch (err: any) {
+          message.error(err.response?.data?.detail || "ไม่สามารถทำลายสไลด์ได้");
         } finally {
           setIsDisposing(false);
         }

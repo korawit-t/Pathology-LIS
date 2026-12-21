@@ -4,6 +4,7 @@ from typing import List
 
 from app.db.database import get_db
 from app.schemas import tissue_processing as schemas
+from app.core.roles import CAN_RUN_TISSUE_PROCESSING
 from app.crud import tissue_processing as crud
 from app.dependencies.auth import get_current_user
 from app.models.user import User
@@ -16,7 +17,10 @@ router = APIRouter(
 
 
 @router.post(
-    "", response_model=schemas.TissueProcessingRun, status_code=status.HTTP_201_CREATED
+    "",
+    response_model=schemas.TissueProcessingRun,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(CAN_RUN_TISSUE_PROCESSING)],
 )
 def create_run(
     *, db: Session = Depends(get_db), obj_in: schemas.TissueProcessingRunCreate
@@ -104,7 +108,11 @@ def read_run(run_id: int, db: Session = Depends(get_db)):
     return db_run
 
 
-@router.patch("/{run_id}", response_model=schemas.TissueProcessingRun)
+@router.patch(
+    "/{run_id}",
+    response_model=schemas.TissueProcessingRun,
+    dependencies=[Depends(CAN_RUN_TISSUE_PROCESSING)],
+)
 def edit_run(run_id: int, obj_in: schemas.TissueProcessingRunEdit, db: Session = Depends(get_db)):
     updated = crud.update_run(db, run_id, obj_in)
     if not updated:
@@ -117,7 +125,7 @@ def update_run_status(
     run_id: int,
     status_update: schemas.TissueProcessingRunUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(CAN_RUN_TISSUE_PROCESSING),
 ):
     """
     อัปเดตสถานะ (Processing Out) และอัปเดตสถานะ Blocks อัตโนมัติ

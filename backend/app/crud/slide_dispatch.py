@@ -1,5 +1,6 @@
 from sqlalchemy.orm import Session, joinedload, selectinload
 from fastapi import HTTPException
+from app.enums.case_states import is_content_locked
 from app.utils.time import local_now
 from app.models.surgical_case import SurgicalCase
 from app.models.surgical_specimen import SurgicalSpecimen
@@ -12,11 +13,50 @@ from app.models.slide_dispatch import SlideDispatchItem, SlideDispatchRun
 # เพิ่ม Schema สำหรับรับข้อมูลแบบ Bulk
 from app.schemas.slide_dispatch import SlideDispatchBulkCreate
 
-# สร้าง Mapping เพื่อความง่ายในการขยายระบบในอนาคต
+# item.case_type → (model ของเคส, ชื่อชนิดเคสใน enums/case_states)
 CASE_MODEL_MAP = {
-    "SURGICAL": SurgicalCase,
-    "NONGYNE_CYTO": NongyneCytologyCase,
+    "SURGICAL": (SurgicalCase, "surgical"),
+    "NONGYNE_CYTO": (NongyneCytologyCase, "nongyne"),
 }
+
+
+def _lock_cases(db: Session, items) -> dict:
+    """The case behind each item, row-locked: {(case_type, case_id): case}.
+
+    Locked (always in id order) because a dispatch writes the case status: a
+    sign-out committing in between would otherwise be overwritten."""
+    cases = {}
+    for case_type, (model, _) in CASE_MODEL_MAP.items():
+        ids = {item.case_id for item in items if item.case_type == case_type}
+        if not ids:
+            continue
+        rows = (
+            db.query(model)
+            .filter(model.id.in_(ids))
+            .order_by(model.id)
+            .populate_existing()
+            .with_for_update(of=model)
+            .all()
+        )
+        cases.update({(case_type, case.id): case for case in rows})
+    return cases
+
+
+def _assert_not_cancelled(case) -> None:
+    if case.is_cancelled or case.status == "cancelled":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Case {case.accession_no} has been cancelled, so its slides can't be dispatched.",
+        )
+
+
+def _keeps_its_status(case, case_type: str) -> bool:
+    """Signed out / published, or with a report waiting for approval.
+
+    Slides still go out for these (recuts and IHC finished after the sign-out),
+    but the hand-over is only recorded: moving the case back to "slide sent"
+    would reopen it, unlock its report images and change its pathologist."""
+    return is_content_locked(case.status, CASE_MODEL_MAP[case_type][1])
 
 
 def generate_dispatch_no(db: Session):
@@ -82,6 +122,7 @@ def verify_accession_for_dispatch(db: Session, accession_no: str):
     )
 
     if surgical_case:
+        _assert_not_cancelled(surgical_case)
         # Allow dispatch when H&E staining is complete (is_slide_prepped=True or status="stained")
         if not surgical_case.is_slide_prepped and surgical_case.status != "stained":
             raise HTTPException(
@@ -110,6 +151,7 @@ def verify_accession_for_dispatch(db: Session, accession_no: str):
             "case_type": "SURGICAL",
             "specimens": specimens_data,
             "slide_count": count_dispatchable_slides(db, "SURGICAL", surgical_case.id),
+            "keeps_status": _keeps_its_status(surgical_case, "SURGICAL"),
         }
 
     # 2. ลองหาใน Non-Gyne Cytology Case
@@ -120,6 +162,7 @@ def verify_accession_for_dispatch(db: Session, accession_no: str):
     )
 
     if nongyne_case:
+        _assert_not_cancelled(nongyne_case)
         slide_count = count_dispatchable_slides(db, "NONGYNE_CYTO", nongyne_case.id)
         if not slide_count:
             raise HTTPException(
@@ -132,6 +175,7 @@ def verify_accession_for_dispatch(db: Session, accession_no: str):
             "patient_name": nongyne_case.patient.name,
             "case_type": "NONGYNE_CYTO",
             "slide_count": slide_count,
+            "keeps_status": _keeps_its_status(nongyne_case, "NONGYNE_CYTO"),
         }
 
     # 4. ถ้าไม่เจอเลย
@@ -143,7 +187,14 @@ def create_bulk_slide_dispatch(
 ):
     """
     สร้างใบส่งสไลด์ (Run) และรายการเคส (Items) พร้อมกัน
+
+    เคสที่เซ็นออกแล้วหรือรออนุมัติ: บันทึกในใบส่งอย่างเดียว ไม่แตะสถานะและ
+    พยาธิแพทย์ของเคส (ดู _keeps_its_status)
     """
+    cases = _lock_cases(db, obj_in.items)
+    for case in cases.values():
+        _assert_not_cancelled(case)
+
     try:
         # 1. สร้าง Header (SlideDispatchRun)
         db_run = SlideDispatchRun(
@@ -167,19 +218,10 @@ def create_bulk_slide_dispatch(
             )
             db.add(db_item)
 
-            # อัปเดตตาราง SurgicalCase
-            if item.case_type == "SURGICAL":
-                target_case = db.query(SurgicalCase).get(item.case_id)
-                if target_case:
-                    target_case.status = "slide sent"
-                    target_case.pathologist_id = obj_in.pathologist_id
-            
-            # อัปเดตตาราง NongyneCytologyCase
-            elif item.case_type == "NONGYNE_CYTO":
-                target_case = db.query(NongyneCytologyCase).get(item.case_id)
-                if target_case:
-                    target_case.status = "slide sent"
-                    target_case.pathologist_id = obj_in.pathologist_id
+            case = cases.get((item.case_type, item.case_id))
+            if case and not _keeps_its_status(case, item.case_type):
+                case.status = "slide sent"
+                case.pathologist_id = obj_in.pathologist_id
 
         db.commit()
         db.refresh(db_run)
@@ -224,28 +266,21 @@ def get_slide_dispatches(db: Session, skip: int = 0, limit: int = 100, pathologi
 
 def delete_slide_dispatch(db: Session, run_id: int):
     """
-    ยกเลิกทั้งใบส่งสไลด์: ลบ Run และ Items พร้อม Reset สถานะเคสทั้งหมดในใบนั้น
+    ยกเลิกทั้งใบส่งสไลด์: ลบ Run และ Items
+
+    คืนเป็น "stained" และล้างพยาธิแพทย์เฉพาะเคสที่ยังอยู่ที่ "slide sent" เคสที่
+    เดินต่อไปแล้ว (รอผลย้อม, รอวินิจฉัย, เซ็นออก, ยกเลิก) ไม่ถอยกลับตามใบส่ง
     """
     db_run = db.query(SlideDispatchRun).filter(SlideDispatchRun.id == run_id).first()
     if not db_run:
         return False
 
     try:
-        # 1. วนลูปคืนค่าสถานะให้ทุกเคสที่อยู่ในใบนี้
-        for item in db_run.items:
-            if item.case_type == "SURGICAL":
-                target_case = db.query(SurgicalCase).get(item.case_id)
-                if target_case:
-                    target_case.status = "stained"
-                    target_case.pathologist_id = None
-            
-            elif item.case_type == "NONGYNE_CYTO":
-                target_case = db.query(NongyneCytologyCase).get(item.case_id)
-                if target_case:
-                    target_case.status = "stained"
-                    target_case.pathologist_id = None
+        for case in _lock_cases(db, db_run.items).values():
+            if case.status == "slide sent":
+                case.status = "stained"
+                case.pathologist_id = None
 
-        # 2. ลบ db_run (Cascade จะลบ items ให้อัตโนมัติถ้าตั้งค่าไว้ใน Model)
         db.delete(db_run)
         db.commit()
         return True
