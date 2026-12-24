@@ -611,8 +611,40 @@ def delete_staining_run(db: Session, run_id: int) -> bool:
 
 # --- Outlab Runs CRUD ---
 
+def _assert_waiting_to_go_out(db: Session, obj_in: OutlabRunCreate) -> None:
+    """Refuse a stain that is not waiting to go out ("pending"): the queue on
+    the send-out page shows only those.
+
+    Sending a stain again rewrote its status to "sent" and cleared ready_at,
+    even for an IHC that had been read and reported on a signed-out case, and
+    receiving the run then made it "stained". Unknown ids are refused too:
+    each one would add a run detail pointing at nothing.
+    """
+    for model, ids in (
+        (SurgicalBlockStain, obj_in.stain_ids),
+        (NongyneCytologyStain, obj_in.nongyne_stain_ids),
+    ):
+        ids = list(dict.fromkeys(ids or []))
+        if not ids:
+            continue
+        found = dict(db.query(model.id, model.status).filter(model.id.in_(ids)).all())
+        missing = [i for i in ids if i not in found]
+        if missing:
+            raise HTTPException(status_code=404, detail=f"Stain not found: {missing}")
+        not_pending = sorted(f"{i} ({status})" for i, status in found.items() if status != "pending")
+        if not_pending:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Only stains waiting to go out can be sent. Already sent, "
+                    f"received or completed: {', '.join(not_pending)}"
+                ),
+            )
+
+
 def create_outlab_run(db: Session, obj_in: OutlabRunCreate, user_id: int):
     import uuid
+    _assert_waiting_to_go_out(db, obj_in)
     # สร้างรหัส run_no 
     run_no = f"OUTLAB-{uuid.uuid4().hex[:8].upper()}"
 

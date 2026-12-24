@@ -10,6 +10,7 @@ logger = logging.getLogger(__name__)
 from datetime import date
 from app.utils.report_hospital import report_hospital_id
 from app.utils.time import local_now
+from app.utils.released_view import released_view
 import io
 
 from app.db.database import get_db
@@ -300,7 +301,7 @@ def read_all_reports(
     released_only = sees_only_released_results(current_user)
     if released_only:
         status = "published"  # the print queue's own filter; nothing else is theirs to see
-    return get_all_reports_paginated(
+    reports = get_all_reports_paginated(
         db,
         page=page,
         size=size,
@@ -310,6 +311,7 @@ def read_all_reports(
         unprinted_first=unprinted_first,
         exclude_cancelled_cases=released_only,
     )
+    return released_view(current_user, reports, SurgicalReportPagination)
 
 
 @router.get(
@@ -358,10 +360,11 @@ def read_report_history(
     case = db.query(SurgicalCase).filter(SurgicalCase.id == case_id).first()
     assert_hospital_scoped_access(current_user, case.hospital_id if case else None)
 
-    return get_reports_paginated(
+    reports = get_reports_paginated(
         db, case_id=case_id, page=page, size=size, search=search,
         published_only=sees_only_released_results(current_user),
     )
+    return released_view(current_user, reports, SurgicalReportPagination)
 
 
 @router.post("/cases/{case_id}/preview-pdf", dependencies=[Depends(CAN_READ_REPORT), Depends(CAN_READ_UNRELEASED_WORK)])

@@ -37,6 +37,12 @@ _ENTRY_STAGE = {
     "staining": "sectioned",
 }
 
+# The stage each step moves a block to.
+_OWN_STAGE = {
+    "embedding": "embedded",
+    "sectioning": "sectioned",
+}
+
 # (step name, prerequisite name) for the error message shown to the lab staff.
 _STEP_LABELS = {
     "embedding": ("Embedding", "Tissue Processing"),
@@ -52,7 +58,8 @@ def is_stepped_workflow_enabled(db: Session) -> bool:
     return bool(settings.enable_tissue_processing_workflow)
 
 
-def _statuses_before(stage: str) -> list[str]:
+def statuses_before(stage: str) -> list[str]:
+    """Pipeline stages that come before `stage`."""
     return list(STAGE_ORDER[: STAGE_ORDER.index(stage)])
 
 
@@ -73,7 +80,7 @@ def stage_filter(db: Session, step: str):
     prerequisite stage. Always-true when the stepped workflow is disabled."""
     if not is_stepped_workflow_enabled(db):
         return true()
-    return SurgicalBlock.status.notin_(_statuses_before(_ENTRY_STAGE[step]))
+    return SurgicalBlock.status.notin_(statuses_before(_ENTRY_STAGE[step]))
 
 
 def assert_blocks_ready(db: Session, step: str, block_ids) -> None:
@@ -92,7 +99,7 @@ def assert_blocks_ready(db: Session, step: str, block_ids) -> None:
         .options(joinedload(SurgicalBlock.specimen))
         .filter(
             SurgicalBlock.id.in_(block_ids),
-            SurgicalBlock.status.in_(_statuses_before(_ENTRY_STAGE[step])),
+            SurgicalBlock.status.in_(statuses_before(_ENTRY_STAGE[step])),
         )
         .all()
     )
@@ -105,4 +112,36 @@ def assert_blocks_ready(db: Session, step: str, block_ids) -> None:
         status_code=400,
         detail=f"ตลับต่อไปนี้ยังไม่ผ่านขั้นตอน {prerequisite_label} "
         f"จึงยังเข้า {step_label} ไม่ได้: {codes}",
+    )
+
+
+def assert_blocks_not_past(db: Session, step: str, block_ids) -> None:
+    """Raise 409 if a block already reached the stage `step` moves it to, or
+    went past it (stained, stored, consult). Raise 404 for an unknown block.
+
+    A step only moves a block forward. Without this check, embedding or
+    sectioning a block a second time, for example one of a signed-out case,
+    set it back to embedded or sectioned. The pending lists never offer such
+    a block, and a recut is a stain order (is_recut), not a sectioning entry,
+    so nothing the lab does through its screens is refused. Applies whether
+    the stepped workflow is on or off.
+    """
+    block_ids = list(dict.fromkeys(block_ids or []))
+    if not block_ids:
+        return
+
+    blocks = db.query(SurgicalBlock).filter(SurgicalBlock.id.in_(block_ids)).all()
+    if len(blocks) != len(block_ids):
+        raise HTTPException(status_code=404, detail="Block not found")
+
+    allowed = set(statuses_before(_OWN_STAGE[step]))
+    done = [b for b in blocks if b.status not in allowed]
+    if not done:
+        return
+
+    step_label = _STEP_LABELS[step][0]
+    codes = ", ".join(sorted(f"{b.block_code} ({b.status})" for b in done))
+    raise HTTPException(
+        status_code=409,
+        detail=f"ตลับต่อไปนี้ผ่านขั้นตอน {step_label} ไปแล้ว จึงเข้ารอบนี้ซ้ำไม่ได้: {codes}",
     )

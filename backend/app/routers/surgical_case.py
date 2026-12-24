@@ -8,6 +8,7 @@ from app.utils import storage_paths
 from app.utils.case_lock import assert_request_file_deletable
 from app.utils.file_handler import validate_and_sanitize
 from app.utils.storage_paths import resolve_stored_file
+from app.utils.released_view import released_view
 from app.crud.consult_pdf import save_consult_pdf, clear_consult_pdf, approve_consult_pdf
 
 logger = logging.getLogger(__name__)
@@ -375,7 +376,7 @@ def read_cases(
         if hospital_id is not None and hospital_id not in allowed_hospital_ids:
             raise HTTPException(status_code=403, detail="Access denied.")
 
-    return crud_case.get_cases(
+    cases = crud_case.get_cases(
         db,
         skip=skip,
         limit=limit,
@@ -396,6 +397,7 @@ def read_cases(
         exclude_signed=exclude_signed,
         prioritize_status=prioritize_status,
     )
+    return released_view(current_user, cases, SurgicalCasePaginationResponse)
 
 
 @router.get("/dashboard-summary")
@@ -560,7 +562,7 @@ def read_case(case_id: int, db: Session = Depends(get_db), current_user: User = 
     if not db_case:
         raise HTTPException(status_code=404, detail="Case not found")
     assert_hospital_scoped_access(current_user, db_case.hospital_id)
-    return db_case
+    return released_view(current_user, db_case, SurgicalCaseResponse)
 
 @router.get("/{case_id}/cost-summary", response_model=CostSummaryResponse)
 def get_case_cost_summary(case_id: int, db: Session = Depends(get_db)):
@@ -586,13 +588,14 @@ def update_case(
         assert_hospital_scoped_access(current_user, case_in.hospital_id)
 
     # 2. เรียกใช้ฟังก์ชัน Update ที่เราเขียนไว้ใน CRUD
-    return crud_case.update_case(
+    updated = crud_case.update_case(
         db,
         db_obj=db_case,
         obj_in=case_in,
         user_id=current_user.id,
         can_gross=CAN_GROSS.allows(current_user),
     )
+    return released_view(current_user, updated, SurgicalCaseResponse)
 
 
 # --- 📂 Specimen Storage Endpoints ---

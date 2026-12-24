@@ -5,20 +5,18 @@ from sqlalchemy.orm import Session
 from typing import List  # 👈 ต้องมีตัวนี้ เพื่อใช้ List[EmbeddingRunResponse]
 from app.db.database import get_db
 from app.crud import embedding as crud
-from app.models.surgical_block import SurgicalBlock
 from app.schemas.embedding import (
     EmbeddingRunResponse,
-    ScanBlockRequest,
-    EmbeddingDetailResponse,
     EmbeddingRunCreate
 )
 from app.dependencies.auth import get_current_user
+from app.core.roles import CAN_RUN_EMBEDDING
 from app.models.user import User
 
 router = APIRouter(
     prefix="/embedding",
     tags=["Embedding"],
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(CAN_RUN_EMBEDDING)],
 )
 
 @router.get("/runs", response_model=List[EmbeddingRunResponse]) # ✅ ตรวจสอบว่าเป็น GET
@@ -39,19 +37,6 @@ def start_new_run(
     """สร้างรอบการหล่อบล็อกใหม่ และ Gen Run No. อัตโนมัติ"""
     # 🔒 ผู้ทำรายการต้องมาจาก JWT เสมอ ห้ามเชื่อค่า user_id จาก client
     return crud.create_embedding_run(db, user_id=current_user.id)
-
-@router.post("/scan", response_model=EmbeddingDetailResponse)
-def scan_block_to_run(payload: ScanBlockRequest, db: Session = Depends(get_db)):
-    """สแกนตลับเนื้อเข้าสู่รอบการหล่อบล็อก"""
-    block = db.query(SurgicalBlock).filter(SurgicalBlock.block_no == payload.block_no).first()
-    
-    if not block:
-        raise HTTPException(status_code=404, detail="ไม่พบข้อมูลตลับเนื้อนี้")
-    
-    if block.status == "embedded":
-        raise HTTPException(status_code=400, detail="ตลับเนื้อนี้ถูกหล่อบล็อกไปแล้ว")
-
-    return crud.add_block_to_embedding(db, run_id=payload.run_id, block_id=block.id)
 
 @router.get("/pending-blocks", response_model=List[SurgicalBlockResponse]) # สมมติว่ามี Schema นี้
 def read_pending_blocks(db: Session = Depends(get_db)):

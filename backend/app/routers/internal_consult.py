@@ -5,7 +5,7 @@ from typing import List
 from app.db.database import get_db
 from app.models.user import User
 from app.dependencies.auth import get_current_user, check_password_status
-from app.core.roles import CAN_REQUEST_CONSULT
+from app.core.roles import CAN_REQUEST_CONSULT, CAN_READ_UNRELEASED_WORK
 from app.schemas.internal_consult import (
     InternalConsultCreate,
     InternalConsultRespondRequest,
@@ -15,10 +15,13 @@ from app.schemas.internal_consult import (
 )
 import app.crud.internal_consult as crud
 
+# A consult is pathologists asking each other before a report is signed: the
+# question and the colleague's opinion are work before sign-out, so the front
+# desk reads none of it.
 router = APIRouter(
     prefix="/internal-consults",
     tags=["Internal Consults"],
-    dependencies=[Depends(check_password_status)],
+    dependencies=[Depends(check_password_status), Depends(CAN_READ_UNRELEASED_WORK)],
 )
 
 

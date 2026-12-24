@@ -294,8 +294,8 @@ class TestGetUnkeyedOutlabByHn:
         db.commit()
         block = make_block(db, specimen.id)
         test = make_anatomical_pathology_test(db, category="IHC", name="CK7")
-        stain_unkeyed = make_block_stain(db, block.id, test_id=test.id, status="sent")
-        stain_keyed = make_block_stain(db, block.id, test_id=test.id, status="sent")
+        stain_unkeyed = make_block_stain(db, block.id, test_id=test.id, status="pending")
+        stain_keyed = make_block_stain(db, block.id, test_id=test.id, status="pending")
 
         run = create_outlab_run(
             db,
@@ -326,7 +326,7 @@ class TestGetUnkeyedOutlabByHn:
         # case.hn left unset (None) — factory default
         block = make_block(db, specimen.id)
         test = make_anatomical_pathology_test(db, category="IHC", name="CK20")
-        stain = make_block_stain(db, block.id, test_id=test.id, status="sent")
+        stain = make_block_stain(db, block.id, test_id=test.id, status="pending")
         create_outlab_run(db, OutlabRunCreate(destination_lab="Lab", stain_ids=[stain.id]), user_id=registrar.id)
 
         by_hn = get_unkeyed_outlab_by_hn(db)

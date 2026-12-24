@@ -35,9 +35,6 @@ class SectioningRunBase(BaseModel):
     user_id: int
     microtome_id: Optional[str] = None
 
-class SectioningRunCreate(SectioningRunBase):
-    pass
-
 class SectioningRun(SectioningRunBase):
     id: int
     started_at: datetime

@@ -3,6 +3,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from app.utils.report_hospital import report_hospital_id
+from app.utils.released_view import released_view
 from app.utils.time import local_now
 import io
 
@@ -99,7 +100,7 @@ def read_all_reports(
     released_only = sees_only_released_results(current_user)
     if released_only:
         status = "published"  # the print queue's own filter; nothing else is theirs to see
-    return get_all_reports(
+    reports = get_all_reports(
         db,
         skip=skip,
         limit=limit,
@@ -109,6 +110,7 @@ def read_all_reports(
         unprinted_first=unprinted_first,
         exclude_cancelled_cases=released_only,
     )
+    return released_view(current_user, reports, NongyneCytoReportPagination)
 
 
 @router.get("/archive", response_model=ArchivePage)
@@ -179,7 +181,7 @@ def read_report_history(case_id: int, db: Session = Depends(get_db), current_use
     reports = get_reports_by_case(db, case_id=case_id)
     if sees_only_released_results(current_user):
         reports = [r for r in reports if r.status == "published" and not case.is_cancelled]
-    return reports
+    return released_view(current_user, reports, List[NongyneCytoReportResponse])
 
 
 @router.get("/pending-cosign", response_model=NongyneCytoReportPagination, dependencies=[Depends(CAN_READ_UNRELEASED_WORK)])
