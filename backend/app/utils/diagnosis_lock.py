@@ -60,6 +60,10 @@ def split_update_of_closed_case(case, row, update: dict) -> tuple[dict, bool]:
     """
     changed = {f for f, v in update.items() if _comparable(f, v) != _comparable(f, getattr(row, f))}
     allowed = changed & _SIGNATURE_FIELDS if _consult_result_waiting(case) else set()
+    # Signing out only ever marks an entry signed; "draft" would take back a
+    # result that is already out.
+    if update.get("status") != "signed":
+        allowed = allowed - {"status"}
     return {f: update[f] for f in allowed}, bool(changed - allowed)
 
 
