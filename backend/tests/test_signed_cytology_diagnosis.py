@@ -279,6 +279,18 @@ class TestNongyne:
         assert len(pathologist_client.put(url, json=body).json()["signers"]) == 2
         assert pathologist_client.put(url, json={**body, "diagnosis": "Malignant"}).status_code == 423
 
+    def test_a_consult_result_does_not_turn_the_entry_back_into_a_draft(self, db, nongyne, pathologist_client):
+        """Signing out again sends "signed"; no screen sends "draft" here."""
+        case, diag = nongyne
+        _consult_result_is_back(case)
+        db.commit()
+
+        r = pathologist_client.put(f"/nongyne-diagnosis/{diag.id}", json={"status": "draft"})
+
+        assert r.status_code == 423
+        db.expire_all()
+        assert db.get(NongyneDiagnosis, diag.id).status == "signed"
+
     def test_a_case_sent_back_by_the_approver_is_open_again(self, db, nongyne, pathologist_client):
         case, diag = nongyne
         _set(db, case, "screened")
