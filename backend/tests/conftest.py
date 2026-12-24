@@ -37,15 +37,20 @@ os.environ.setdefault("UPLOAD_ROOT", "")
 
 import uuid
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from fastapi.testclient import TestClient
 from passlib.context import CryptContext
 
-from app.db.database import Base
+from app.db.database import Base, _set_session_time_zone
 from main import app
 
 _engine = create_engine(os.environ["DATABASE_URL"])
+# The app sets every session to Asia/Bangkok (app/db/database.py), so tests do
+# too. Without it, now() defaults followed the server: Bangkok on a developer's
+# machine, UTC in the CI postgres container, where every created_at came out 7
+# hours behind a local_now() stamp and comparisons between the two flipped.
+event.listen(_engine, "connect", _set_session_time_zone)
 _SessionFactory = sessionmaker(bind=_engine, autocommit=False, autoflush=False)
 _pwd = CryptContext(schemes=["argon2"], deprecated="auto")
 
