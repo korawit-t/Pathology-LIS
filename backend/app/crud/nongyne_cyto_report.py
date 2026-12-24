@@ -15,6 +15,7 @@ from app.models.nongyne_diagnosis import NongyneDiagnosis
 from app.models.cyto_approval_log import CytoReportAuditLog
 from app.models.user import User
 from app.crud.system_setting import get_master_settings
+from app.crud.nongyne_diagnosis import last_published_at, went_out
 from app.crud.organization import resolve_lab_header
 from app.crud.report_images import case_images_snapshot
 from app.schemas.report_approval import ReportApproveRequest
@@ -264,6 +265,16 @@ def prepare_nongyne_report_data(db: Session, case_id: int):
         if d.diagnosis_order not in seen_orders:
             all_diags.append(d)
             seen_orders.add(d.diagnosis_order)
+
+    # A report after the first that was saved and left unsigned, and that is in
+    # no published report, is not part of this one: before only one could be
+    # open at a time, "Add New Report" started another and both were printed.
+    # The newest is the one being signed out (or previewed).
+    published_at = last_published_at(db, case_id)
+    all_diags = [
+        d for i, d in enumerate(all_diags)
+        if i == len(all_diags) - 1 or d.status == "signed" or went_out(db, d, published_at)
+    ]
 
     db_diag = all_diags[-1] if all_diags else None  # highest order = current
 

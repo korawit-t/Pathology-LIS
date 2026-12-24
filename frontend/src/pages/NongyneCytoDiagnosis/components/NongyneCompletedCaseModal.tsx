@@ -10,6 +10,8 @@ interface NongyneCompletedCaseModalProps {
   onClose: () => void;
   onBack?: () => void;
   onAddNewReport: () => void;
+  /** A new report was started and left unsigned: the button continues it. */
+  hasOpenDraft?: boolean;
   caseData: NongyneCytologyCase | null;
   completedReports: NongyneDiagnosisResponse[];
   completedReportsLoading: boolean;
@@ -30,6 +32,7 @@ const NongyneCompletedCaseModal: React.FC<NongyneCompletedCaseModalProps> = ({
   onClose,
   onBack,
   onAddNewReport,
+  hasOpenDraft = false,
   caseData,
   completedReports,
   completedReportsLoading,
@@ -124,7 +127,7 @@ const NongyneCompletedCaseModal: React.FC<NongyneCompletedCaseModalProps> = ({
               style={{ background: "#fa8c16", borderColor: "#fa8c16" }}
               onClick={onAddNewReport}
             >
-              Add New Report
+              {hasOpenDraft ? "Continue New Report" : "Add New Report"}
             </Button>
           </div>
         </div>

@@ -14,6 +14,9 @@ class NongyneDiagnosisCreate(NongyneDiagnosisBase):
     case_id: int
     diagnosis_order: Optional[int] = None
     entry_type: str = "Original"
+    # Required on the screen for every report after the first. Neither this nor
+    # the update schema had the field, so the reason typed was never saved.
+    revision_reason: Optional[str] = None
     # The Signatories card, sent with the first save as with every later one.
     # It was not a field here, so that first save dropped it.
     signers: Optional[List[Any]] = None
@@ -24,6 +27,7 @@ class NongyneDiagnosisUpdate(BaseModel):
     microscopic_description: Optional[str] = None
     diagnosis: Optional[str] = None
     comment: Optional[str] = None
+    revision_reason: Optional[str] = None
     status: Optional[str] = None
     signers: Optional[List[Any]] = None
 
@@ -42,6 +46,9 @@ class NongyneDiagnosisResponse(NongyneDiagnosisBase):
     revision_reason: Optional[str] = None
     status: str
     is_current: bool = True
+    # A report after the first that is saved but in no published report yet:
+    # the screen continues it rather than starting another one.
+    is_open_addendum: bool = False
     signers: Optional[List[Any]] = None
     created_at: datetime
     updated_at: datetime

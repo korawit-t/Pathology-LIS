@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo, useRef } from "react";
+import dayjs from "dayjs";
 import {
   Form,
   Input,
@@ -150,6 +151,7 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
     setCaseData,
     diagnosis,
     setDiagnosis,
+    openAddendum,
     images,
     descMap,
     setDescMap,
@@ -288,7 +290,7 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
       setSubmitting(true);
       const { isCreate } = await saveDraft(values, { isAddendumMode, prevDiagnosis });
       message.success("Draft saved.");
-      fetchDiagnosis(isCreate);
+      fetchDiagnosis(isCreate, isAddendumMode);
     } catch (err) {
       logger.error(err);
       message.error(getErrorDetail(err) ?? "Failed to save.");
@@ -298,10 +300,14 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
   };
 
   const handleStartNewReport = () => {
+    // One saved earlier and left unsigned is continued, not started over: a
+    // second one would go out with it (the server now refuses one).
+    const resumed = openAddendum;
+    const source = resumed ?? diagnosis;
     setPrevDiagnosis(diagnosis);
     setIsAddendumMode(true);
     setCompletedCasePopupOpen(false);
-    setDiagnosis(null);
+    setDiagnosis(resumed);
     form.resetFields();
     form.setFieldsValue({
       clinical_history: caseData?.clinical_history,
@@ -310,10 +316,16 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
       received_volume_ml: caseData?.received_volume_ml,
       has_malignancy: caseData?.has_malignancy ?? false,
       has_critical: caseData?.has_critical ?? false,
-      gross_description: diagnosis?.gross_description ?? "",
-      microscopic_description: diagnosis?.microscopic_description ?? "",
-      diagnosis: diagnosis?.diagnosis ?? "",
-      comment: diagnosis?.comment ?? "",
+      gross_description: source?.gross_description ?? "",
+      microscopic_description: source?.microscopic_description ?? "",
+      diagnosis: source?.diagnosis ?? "",
+      comment: source?.comment ?? "",
+      ...(resumed
+        ? {
+            revision_reason: resumed.revision_reason,
+            ...(resumed.signers?.length ? { signers: resumed.signers } : {}),
+          }
+        : {}),
     });
   };
 
@@ -365,7 +377,7 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
         // Awaited (unlike onFinish's fire-and-forget) so `diagnosis` is in
         // state before the sign-off page opens — finalize() bails out without
         // it, which would silently no-op a freshly created addendum.
-        await fetchDiagnosis(isCreate);
+        await fetchDiagnosis(isCreate, isAddendumMode);
       }
     } catch (err) {
       logger.error(err);
@@ -566,8 +578,12 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
           >
             {isAddendumMode && (
               <Alert
-                message="Creating New Report"
-                description="The previous report is preserved. This will create a new version."
+                message={openAddendum ? "Continuing New Report" : "Creating New Report"}
+                description={
+                  openAddendum
+                    ? `Saved on ${dayjs(openAddendum.created_at).format("DD/MM/YYYY HH:mm")} and not signed yet. It is in no issued report until it is signed out.`
+                    : "The previous report is preserved. This will create a new version."
+                }
                 type="warning"
                 showIcon
                 style={{ borderRadius: 8 }}
@@ -792,6 +808,7 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
         onClose={() => setCompletedCasePopupOpen(false)}
         onBack={onBack}
         onAddNewReport={handleStartNewReport}
+        hasOpenDraft={!!openAddendum}
         caseData={caseData}
         completedReports={completedReports}
         completedReportsLoading={completedReportsLoading}

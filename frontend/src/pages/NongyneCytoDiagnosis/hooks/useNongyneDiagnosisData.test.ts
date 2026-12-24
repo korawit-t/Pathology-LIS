@@ -120,6 +120,39 @@ describe("useNongyneDiagnosisData", () => {
     expect(form.setFieldsValue).not.toHaveBeenCalled();
   });
 
+  describe("a new report left unsigned on a signed-out case", () => {
+    const onRecord = { id: 900, status: "signed", diagnosis_order: 1, diagnosis: "Benign" };
+    const open = {
+      id: 901, status: "draft", diagnosis_order: 2, diagnosis: "Draft words", is_open_addendum: true,
+    };
+    beforeEach(() => {
+      // Newest first, as the server sends them.
+      (NongyneDiagnosisService.getByCaseId as ReturnType<typeof vi.fn>).mockResolvedValue([open, onRecord]);
+    });
+
+    it("is not loaded as the case's result", async () => {
+      const form = makeForm();
+      const { result } = renderHook(() => useNongyneDiagnosisData("400", form));
+
+      await waitFor(() => expect(result.current.diagnosis).toEqual(onRecord));
+      expect(result.current.openAddendum).toEqual(open);
+      expect(form.setFieldsValue).toHaveBeenCalledWith(onRecord);
+      expect(form.setFieldsValue).not.toHaveBeenCalledWith(open);
+    });
+
+    it("is the entry loaded while the page is writing it", async () => {
+      const form = makeForm();
+      const { result } = renderHook(() => useNongyneDiagnosisData("400", form));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await act(async () => {
+        await result.current.fetchDiagnosis(true, true);
+      });
+
+      expect(result.current.diagnosis).toEqual(open);
+    });
+  });
+
   it("shows an error message when loading diagnosis fails", async () => {
     (NongyneDiagnosisService.getByCaseId as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("boom"));
     const form = makeForm();

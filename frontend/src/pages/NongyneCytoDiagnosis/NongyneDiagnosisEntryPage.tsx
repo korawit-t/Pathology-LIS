@@ -337,8 +337,11 @@ const NongyneDiagnosisEntryPage: React.FC<NongyneDiagnosisEntryPageProps> = (
       setLoading(true);
       const data = await NongyneDiagnosisService.getByCaseId(Number(caseId));
       if (data?.length > 0) {
-        setDiagnosis(data[0]);
-        form.setFieldsValue(data[0]);
+        // A new report the pathologist started and has not signed is not the
+        // case's result (newest first).
+        const onRecord = data.find((d) => !d.is_open_addendum) ?? data[0];
+        setDiagnosis(onRecord);
+        form.setFieldsValue(onRecord);
       } else {
         setDiagnosis(null);
       }
