@@ -234,7 +234,7 @@ describe("PathologistNongyneDiagnosisPage", () => {
         specimen_type: "Fluid",
         diagnosis: "Adenocarcinoma",
       });
-      expect(fetchDiagnosis).toHaveBeenCalledWith(false);
+      expect(fetchDiagnosis).toHaveBeenCalledWith(false, false);
       expect(await screen.findByTestId("mock-sign-off")).toBeInTheDocument();
     });
 
@@ -391,6 +391,41 @@ describe("PathologistNongyneDiagnosisPage", () => {
       expect((await screen.findAllByText(REASON_REQUIRED)).length).toBeGreaterThan(0);
       expect(saveDraft).not.toHaveBeenCalled();
       expect(screen.queryByTestId("mock-sign-off")).not.toBeInTheDocument();
+    });
+
+    it("continues the one saved earlier instead of starting another", async () => {
+      const open = {
+        id: 66, diagnosis: "Half written", diagnosis_order: 2, status: "draft",
+        revision_reason: "Cell block came back", is_open_addendum: true,
+        created_at: "2026-12-20T09:30:00",
+      };
+      const setDiagnosis = vi.fn();
+      const saveDraft = vi.fn().mockResolvedValue({ isCreate: false });
+      mockUseNongyneDiagnosisData.mockReturnValue(
+        makeHookReturn({
+          caseData: makeCaseData({ status: "published", specimen_type: "Fluid" }),
+          diagnosis: { id: 55, diagnosis: "Previously signed", status: "signed" },
+          openAddendum: open,
+          setDiagnosis,
+          saveDraft,
+          fetchDiagnosis: vi.fn().mockResolvedValue(undefined),
+        }),
+      );
+      renderPage();
+
+      fireEvent.click(await screen.findByRole("button", { name: /Continue New Report/i }));
+
+      expect(setDiagnosis).toHaveBeenCalledWith(open);
+      expect(await screen.findByText("Continuing New Report")).toBeInTheDocument();
+      expect(screen.getByPlaceholderText(REASON_PLACEHOLDER)).toHaveValue("Cell block came back");
+      expect(screen.getByLabelText("Enter diagnosis...")).toHaveValue("Half written");
+
+      fireEvent.click(screen.getByRole("button", { name: /Save Draft/i }));
+      await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(1));
+      expect(saveDraft.mock.calls[0][0]).toMatchObject({
+        diagnosis: "Half written",
+        revision_reason: "Cell block came back",
+      });
     });
 
     it("saves the new report with its reason once one is given", async () => {

@@ -51,6 +51,10 @@ export function useNongyneDiagnosisData(
 ) {
   const [caseData, setCaseData] = useState<NongyneCytologyCase | null>(null);
   const [diagnosis, setDiagnosis] = useState<NongyneDiagnosisResponse | null>(null);
+  // A new report started on a signed-out case and left unsigned. It is not the
+  // case's result, so `diagnosis` stays the one on record until the
+  // pathologist continues it.
+  const [openAddendum, setOpenAddendum] = useState<NongyneDiagnosisResponse | null>(null);
   const [images, setImages] = useState<NongyneCaseImage[]>([]);
   const [descMap, setDescMap] = useState<Record<number, string>>({});
   const [allUsers, setAllUsers] = useState<User[]>([]);
@@ -92,8 +96,10 @@ export function useNongyneDiagnosisData(
       .catch((e) => logger.error(e));
   }, [caseId]);
 
+  /** `continueAddendum`: the page is writing the open new report, so that is
+   * the entry to load; otherwise the one on record. */
   const fetchDiagnosis = useCallback(
-    async (skipFormFill = false) => {
+    async (skipFormFill = false, continueAddendum = false) => {
       if (!caseId) {
         setLoading(false);
         return;
@@ -102,9 +108,15 @@ export function useNongyneDiagnosisData(
         setLoading(true);
         const data = await NongyneDiagnosisService.getByCaseId(Number(caseId));
         if (data?.length > 0) {
-          setDiagnosis(data[0]);
-          if (!skipFormFill) form.setFieldsValue(data[0]);
+          // Newest first.
+          const open = data.find((d) => d.is_open_addendum) ?? null;
+          const shown =
+            (continueAddendum && open) || data.find((d) => !d.is_open_addendum) || data[0];
+          setOpenAddendum(open);
+          setDiagnosis(shown);
+          if (!skipFormFill) form.setFieldsValue(shown);
         } else {
+          setOpenAddendum(null);
           setDiagnosis(null);
         }
       } catch {
@@ -355,6 +367,7 @@ export function useNongyneDiagnosisData(
     setCaseData,
     diagnosis,
     setDiagnosis,
+    openAddendum,
     images,
     descMap,
     setDescMap,

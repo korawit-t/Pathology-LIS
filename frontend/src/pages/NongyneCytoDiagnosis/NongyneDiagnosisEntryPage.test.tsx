@@ -292,6 +292,18 @@ describe("NongyneDiagnosisEntryPage", () => {
     expect(screen.queryByText("Cytology Images")).not.toBeInTheDocument();
   });
 
+  it("shows the reported result, not a new report the pathologist has not signed", async () => {
+    mockGetById.mockResolvedValue(makeCaseData({ status: "published" }));
+    (NongyneDiagnosisService.getByCaseId as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: 901, status: "draft", diagnosis: "Unsigned words", is_open_addendum: true },
+      { id: 900, status: "signed", diagnosis: "Reported words" },
+    ]);
+    renderPage();
+
+    expect(await screen.findByText("Reported words")).toBeInTheDocument();
+    expect(screen.queryByText("Unsigned words")).not.toBeInTheDocument();
+  });
+
   it("renders the gallery when an image is flagged show_in_report", async () => {
     mockGetById.mockResolvedValue(makeCaseData({ status: "published" }));
     (NongyneDiagnosisService.getByCaseId as ReturnType<typeof vi.fn>).mockResolvedValue([

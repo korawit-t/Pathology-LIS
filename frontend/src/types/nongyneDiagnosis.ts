@@ -15,9 +15,11 @@ export interface NongyneDiagnosisCreate extends NongyneDiagnosisBase {
     case_id: number;
     diagnosis_order?: number;
     entry_type?: string;
+    revision_reason?: string;
 }
 
 export interface NongyneDiagnosisUpdate extends NongyneDiagnosisBase {
+    revision_reason?: string;
     status?: string;
     slide_quality?: string;
     stain_quality?: string;
@@ -38,6 +40,8 @@ export interface NongyneDiagnosisResponse extends NongyneDiagnosisBase {
     diagnosis_at?: string;
     revision_reason?: string;
     status: string;
+    /** A report after the first, saved but in no published report yet. */
+    is_open_addendum?: boolean;
     signers?: NongyneSigner[];
     created_at: string;
     updated_at: string;

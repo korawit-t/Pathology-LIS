@@ -22,13 +22,20 @@ def get_nongyne_diagnosis_by_id(db: Session, diag_id: int):
     return db.query(NongyneDiagnosis).filter(NongyneDiagnosis.id == diag_id).first()
 
 def get_diagnoses_by_case(db: Session, case_id: int):
-    """Return all diagnoses for a case, newest first."""
-    return (
+    """Return all diagnoses for a case, newest first, each marked with
+    ``is_open_addendum`` (see the response schema)."""
+    rows = (
         db.query(NongyneDiagnosis)
         .filter(NongyneDiagnosis.case_id == case_id)
         .order_by(desc(NongyneDiagnosis.created_at))
         .all()
     )
+    case = db.query(NongyneCytologyCase).filter(NongyneCytologyCase.id == case_id).first()
+    published = bool(case and case.status == "published" and not case.is_cancelled)
+    published_at = last_published_at(db, case_id) if published else None
+    for row in rows:
+        row.is_open_addendum = published and not went_out(db, row, published_at)
+    return rows
 
 
 def get_current_diagnosis(db: Session, case_id: int):
@@ -40,18 +47,51 @@ def get_current_diagnosis(db: Session, case_id: int):
         .first()
     )
 
-def _went_out(db: Session, row: NongyneDiagnosis) -> bool:
-    """Whether a published report was built with this entry on record. An
-    addendum is written while the case still says "published", so the status of
-    the case cannot tell its open entry from the ones already reported."""
-    published_at = (
+def last_published_at(db: Session, case_id: int):
+    return (
         db.query(sql_func.max(NongyneCytoReport.published_at))
-        .filter(NongyneCytoReport.case_id == row.case_id, NongyneCytoReport.status == "published")
+        .filter(NongyneCytoReport.case_id == case_id, NongyneCytoReport.status == "published")
         .scalar()
     )
+
+
+_UNSET = object()
+
+
+def went_out(db: Session, row: NongyneDiagnosis, published_at=_UNSET) -> bool:
+    """Whether a published report was built with this entry on record. An
+    addendum is written while the case still says "published", so the status of
+    the case cannot tell its open entry from the ones already reported.
+
+    Pass ``published_at`` (from last_published_at) when checking many rows."""
+    if published_at is _UNSET:
+        published_at = last_published_at(db, row.case_id)
     if published_at is None:
         return row.status == "signed"
     return row.created_at <= published_at
+
+
+def _open_addendum(db: Session, case) -> NongyneDiagnosis | None:
+    """The report after the first that was started and is in no published
+    report yet, if there is one."""
+    if case is None or case.status != "published":
+        return None
+    published_at = last_published_at(db, case.id)
+    return next(
+        (row for row in get_diagnoses_by_case(db, case.id) if not went_out(db, row, published_at)),
+        None,
+    )
+
+
+def _refuse_second_open_addendum(db: Session, case) -> None:
+    """One unsigned new report at a time. A second one (from a tab open since
+    before, or a page that started over instead of continuing) would leave the
+    first behind, and older versions printed that one too."""
+    if _open_addendum(db, case) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="This case already has an unsigned new report. Reload the page to continue it.",
+        )
 
 
 def _assert_accepts_new_entry(case) -> None:
@@ -67,6 +107,7 @@ def create_nongyne_diagnosis(
     case = db.query(NongyneCytologyCase).filter(NongyneCytologyCase.id == obj_in.case_id).first()
     assert_consult_not_locked(case)
     _assert_accepts_new_entry(case)
+    _refuse_second_open_addendum(db, case)
 
     if obj_in.diagnosis_order is not None:
         diagnosis_order = obj_in.diagnosis_order
@@ -87,6 +128,7 @@ def create_nongyne_diagnosis(
         comment=obj_in.comment,
         status="draft",
         entry_type=obj_in.entry_type,
+        revision_reason=obj_in.revision_reason,
         diagnosis_order=diagnosis_order,
         signers=verify_signers_on_save(db, obj_in.signers, None, actor_id),
     )
@@ -121,7 +163,7 @@ def update_nongyne_diagnosis(
         )
 
     if is_closed(case, "nongyne") and (
-        case.is_cancelled or case.status != "published" or _went_out(db, db_obj)
+        case.is_cancelled or case.status != "published" or went_out(db, db_obj)
     ):
         update_data, refused = split_update_of_closed_case(case, db_obj, update_data)
         if refused:
@@ -146,6 +188,7 @@ def revise_nongyne_diagnosis(db: Session, old_diag_id: int, obj_in: NongyneDiagn
     case = db.query(NongyneCytologyCase).filter(NongyneCytologyCase.id == old_diag.case_id).first()
     assert_consult_not_locked(case)
     _assert_accepts_new_entry(case)
+    _refuse_second_open_addendum(db, case)
 
     # Retire all current versions for this case
     db.query(NongyneDiagnosis).filter(
