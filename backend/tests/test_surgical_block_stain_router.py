@@ -175,7 +175,7 @@ class TestPendingOutlabByHn:
         db.commit()
         block = _make_block(db, specimen.id)
         test = make_anatomical_pathology_test(db, category="IHC", name="CK7")
-        stain = make_block_stain(db, block.id, test_id=test.id, status="sent")
+        stain = make_block_stain(db, block.id, test_id=test.id, status="pending")
         create_outlab_run(
             db, OutlabRunCreate(destination_lab="Reference Lab", stain_ids=[stain.id]), user_id=registrar.id,
         )

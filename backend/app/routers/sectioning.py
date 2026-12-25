@@ -15,11 +15,6 @@ router = APIRouter(
 )
 
 
-@router.post("/runs", response_model=schemas.SectioningRun)
-def create_run(obj_in: schemas.SectioningRunCreate, db: Session = Depends(get_db)):
-    return crud.create_sectioning_run(db=db, obj_in=obj_in)
-
-
 @router.post("/runs/{run_id}/details", response_model=schemas.SectioningDetail)
 def add_detail(
     run_id: int,

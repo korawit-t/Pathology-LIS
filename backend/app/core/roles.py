@@ -173,6 +173,12 @@ CAN_CANCEL_CASE = RoleChecker(["admin", "lab_manager"])
 # เปลี่ยนสถานะบล็อกกับเคส
 CAN_RUN_TISSUE_PROCESSING = RoleChecker(["admin", "lab_manager", "gross", "histo"])
 
+# --- หล่อบล็อก (Embedding) ---
+# Same roles as tissue processing, the step before it (the page itself shows to
+# histo/lab_manager/admin). The router used to check only that someone was
+# signed in, so the front desk could embed blocks too.
+CAN_RUN_EMBEDDING = RoleChecker(["admin", "lab_manager", "gross", "histo"])
+
 # --- การส่งสไลด์ให้พยาธิแพทย์ (Slide Dispatch) ---
 # ตรงกับ pagePermissions["slide-dispatch"] ฝั่ง frontend — สร้างและยกเลิกใบส่ง
 # เปลี่ยนสถานะเคสกับพยาธิแพทย์ประจำเคส จึงไม่ใช่ของเจ้าหน้าที่ทุกคน ส่วนการอ่าน

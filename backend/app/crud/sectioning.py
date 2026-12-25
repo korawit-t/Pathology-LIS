@@ -11,7 +11,7 @@ from app.models.surgical_block import SurgicalBlock
 from app.models.surgical_specimen import SurgicalSpecimen
 from app.models.surgical_case import SurgicalCase
 from app.enums.case_states import surgical_at_or_past
-from app.utils.block_workflow import assert_blocks_ready
+from app.utils.block_workflow import assert_blocks_not_past, assert_blocks_ready, statuses_before
 from app.utils.time import local_now
 
 
@@ -79,7 +79,10 @@ def generate_sectioning_run_number(db: Session):
 
 def create_sectioning_run_batch(db: Session, obj_in: SectioningRunCreateBatch):
     # 0. ตลับต้อง Embed แล้วเท่านั้นถึงจะเข้ารอบตัดได้ (กันสแกนข้ามขั้นตอน)
-    assert_blocks_ready(db, "sectioning", [item.block_id for item in obj_in.items])
+    #    และต้องยังไม่เคยตัด — ตัดซ้ำจะดึงตลับที่ย้อม/เก็บไปแล้วถอยกลับ
+    block_ids = [item.block_id for item in obj_in.items]
+    assert_blocks_ready(db, "sectioning", block_ids)
+    assert_blocks_not_past(db, "sectioning", block_ids)
 
     # 1. เจนเลขรันจังหวะนี้เลย (จังหวะที่กด Finish จากหน้าจอ)
     auto_run_no = generate_sectioning_run_number(
@@ -130,6 +133,8 @@ def create_sectioning_run_batch(db: Session, obj_in: SectioningRunCreateBatch):
 
 # --- Detail Operations ---
 def add_sectioning_detail(db: Session, run_id: int, detail_in: SectioningDetailCreate):
+    assert_blocks_ready(db, "sectioning", [detail_in.block_id])
+    assert_blocks_not_past(db, "sectioning", [detail_in.block_id])
     db_obj = SectioningDetail(**detail_in.dict(), run_id=run_id)
     db.add(db_obj)
     db.commit()
@@ -194,6 +199,7 @@ def batch_add_sectioning_details(
     db: Session, run_id: int, items: List[SectioningDetailCreate]
 ):
     assert_blocks_ready(db, "sectioning", [item.block_id for item in items])
+    assert_blocks_not_past(db, "sectioning", [item.block_id for item in items])
 
     db_objs = []
     for item in items:
@@ -279,10 +285,13 @@ def finish_sectioning_run(db: Session, run_id: int):
         block_ids = [d.block_id for d in details]
 
         if block_ids:
-            # 1. Mark all blocks in this run as sectioned
-            db.query(SurgicalBlock).filter(SurgicalBlock.id.in_(block_ids)).update(
-                {"status": "sectioned"}, synchronize_session=False
-            )
+            # 1. Mark the blocks in this run as sectioned. Only forward: a
+            #    block stained or stored since it was added to the run keeps
+            #    its status.
+            db.query(SurgicalBlock).filter(
+                SurgicalBlock.id.in_(block_ids),
+                SurgicalBlock.status.in_(statuses_before("sectioned")),
+            ).update({"status": "sectioned"}, synchronize_session=False)
 
             db.flush()
 

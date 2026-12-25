@@ -61,7 +61,9 @@ class TestOutlab:
         assert s.status == "stained"
         assert s.ready_at == received_at
 
-        # Sent out again for a redo: no longer readable until it's back.
+        # Sent out again for a redo: no longer readable until it's back. A
+        # redo goes back to pending first; only a pending stain goes out.
+        stain_crud.update_stain(db, stain.id, StainUpdate(status="pending"), user.id)
         stain_crud.create_outlab_run(db, OutlabRunCreate(destination_lab="Lab", stain_ids=[stain.id]), user.id)
         assert (_fresh(db, stain).status, _fresh(db, stain).ready_at) == ("sent", None)
 

@@ -31,19 +31,6 @@ const SectioningService = {
   },
 
   /**
-   * สร้างรอบการตัดใหม่
-   */
-  createRun: async (
-    payload: Partial<SectioningBatchPayload>,
-  ): Promise<SectioningRunResponse> => {
-    const res = await api.post<SectioningRunResponse>(
-      "/sectioning/runs",
-      payload,
-    );
-    return res.data;
-  },
-
-  /**
    * สร้างรอบการตัดแบบ batch (สร้าง run + details)
    */
   createRunBatch: async (

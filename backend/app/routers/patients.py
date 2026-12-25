@@ -15,6 +15,7 @@ from app.models.user import User
 from app.schemas.surgical_case import SurgicalCaseResponse
 from app.dependencies.auth import RoleChecker, get_current_user, sees_only_released_results
 from app.core.roles import CAN_ACCESS_PATIENT
+from app.utils.released_view import released_view
 
 router = APIRouter(
     prefix="/patients",
@@ -90,7 +91,11 @@ def delete_existing_patient(
 
 
 @router.get("/{patient_id}/history", response_model=List[SurgicalCaseResponse])
-def read_patient_case_history(patient_id: int, db: Session = Depends(get_db)):
+def read_patient_case_history(
+    patient_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """
     ดึงประวัติ Surgical Cases ทั้งหมดของคนไข้รายนี้
     """
@@ -106,7 +111,7 @@ def read_patient_case_history(patient_id: int, db: Session = Depends(get_db)):
         .all()
     )
 
-    return history
+    return released_view(current_user, history, List[SurgicalCaseResponse])
 
 
 @router.get("/{patient_id}/gyne-cyto-history")

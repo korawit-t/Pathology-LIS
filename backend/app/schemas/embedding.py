@@ -41,7 +41,3 @@ class EmbeddingRunResponse(BaseModel):
 class EmbeddingRunCreate(BaseModel):
     user_id: int
     station_id: Optional[str] = None
-
-class ScanBlockRequest(BaseModel):
-    run_id: int
-    block_no: str # รับเป็นชื่อบาร์โค้ดที่สแกนมา

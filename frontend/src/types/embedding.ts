@@ -35,11 +35,6 @@ export interface EmbeddingRunCreate {
   station_id?: string;
 }
 
-export interface ScanBlockRequest {
-  run_id: number;
-  block_no: string; // บาร์โค้ดที่สแกนมา (เช่น A1 หรือ Barcode ID)
-}
-
 // --- Interfaces สำหรับ Pending Data (Modal Tree) ---
 
 export interface PendingBlock {

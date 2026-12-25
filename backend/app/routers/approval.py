@@ -15,7 +15,7 @@ from app.schemas.nongyne_cyto_report import NongyneCytoReportResponse, NongyneCy
 from app.crud import report_crud, gyne_report_crud, nongyne_cyto_report as nongyne_report_crud
 from app.dependencies.auth import get_current_user, check_password_status
 from app.dependencies.step_up import require_step_up
-from app.core.roles import CAN_APPROVE, CAN_APPROVE_GYNE_CYTO, CAN_APPROVE_NONGYNE_CYTO
+from app.core.roles import CAN_APPROVE, CAN_APPROVE_GYNE_CYTO, CAN_APPROVE_NONGYNE_CYTO, CAN_READ_UNRELEASED_WORK
 
 
 router = APIRouter(
@@ -201,7 +201,13 @@ def add_nongyne_signer(
     )
 
 
-@router.get("/{report_id}/logs", response_model=List[ApprovalLogResponse])
+# What the approver wrote when sending a report back is part of the work before
+# sign-out, so the front desk does not read it.
+@router.get(
+    "/{report_id}/logs",
+    response_model=List[ApprovalLogResponse],
+    dependencies=[Depends(CAN_READ_UNRELEASED_WORK)],
+)
 def get_approval_history(
     report_id: int,
     db: Session = Depends(get_db),

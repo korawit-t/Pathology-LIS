@@ -3,7 +3,6 @@ import {
   EmbeddingRunResponse, // เปลี่ยนจาก EmbeddingRun
   EmbeddingDetailResponse, // เปลี่ยนจาก EmbeddingDetail
   EmbeddingRunCreate,
-  ScanBlockRequest,
   PendingBlock,
   PendingTree,
 } from "../types/embedding";
@@ -53,17 +52,6 @@ const EmbeddingService = {
   /**
    * --- Block Operations ---
    */
-
-  // สแกนตลับเนื้อ (ใช้ ScanBlockRequest ตามที่คุณนิยามไว้)
-  scanBlock: async (
-    payload: ScanBlockRequest,
-  ): Promise<EmbeddingDetailResponse> => {
-    const res = await api.post<EmbeddingDetailResponse>(
-      "/embedding/scan",
-      payload,
-    );
-    return res.data;
-  },
 
   batchAddBlocks: async (payload: {
     run_id: number;
