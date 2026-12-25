@@ -63,6 +63,10 @@ CAN_APPROVE_OUTLAB_RESULT = RoleChecker(["pathologist", "senior_pathologist", "a
 
 # --- สิทธิ์สำหรับ NonGyne Cytology ---
 CAN_WRITE_NONGYNE_CYTO_REPORT = RoleChecker(["admin", "pathologist", "senior_pathologist", "cytotechnologist", "lab_manager"])
+# Signing out is the pathologist's act, as in surgical (CAN_WRITE_REPORT). The
+# screener writes the draft and hands the case over ("Send to Pathologist").
+# Mirrored in the frontend as NONGYNE_SIGN_OUT_ROLES (constants/roles.constants.ts).
+CAN_SIGN_OUT_NONGYNE_CYTO = RoleChecker(["admin", "pathologist", "senior_pathologist"])
 CAN_READ_NONGYNE_CYTO_REPORT = RoleChecker(["admin", "pathologist", "senior_pathologist", "cytotechnologist", "lab_manager", "register", "hospital", "clinician"])
 # Cytotechnologists screen non-gyne specimens and can approve, same as gyne.
 # Defined separately so it can be tightened independently if lab policy changes.

@@ -16,7 +16,7 @@ from app.models.nongyne_cyto_case import NongyneCytologyCase
 from app.models.nongyne_ihc_result import NongyneIHCResult
 from app.models.surgical_block_stain import SurgicalOutlabRunDetail
 from app.models.patient import Patient
-from app.enums.case_states import NONGYNE_CLOSED
+from app.enums.case_states import NONGYNE_CLOSED, NONGYNE_REVIEW
 from app.utils.patient_name import full_patient_name
 from fastapi import HTTPException
 
@@ -326,9 +326,12 @@ def create_stain_run(
             # เคสที่ออกผลไปแล้วต้องไม่ถูกดันกลับเป็น "stained" — โครงเดียวกับ
             # gyne_cyto_stain.py (non-gyne ไม่มีสถานะ "revised" จึงเท่ากับ
             # NONGYNE_TERMINAL อยู่แล้ว แต่ใช้ชื่อ CLOSED ให้อ่านคู่กันได้)
+            # NONGYNE_REVIEW ก็ห้ามถอย — ย้อมเพิ่มระหว่างรออนุมัติได้ แต่ถ้าเคส
+            # หลุดจาก pending_approval ผลที่เซ็นแล้วจะแก้ได้ทั้งที่ผู้อนุมัติ
+            # กำลังจะออกฉบับเดิม
             db.query(NongyneCytologyCase).filter(
                 NongyneCytologyCase.id == cid,
-                NongyneCytologyCase.status.notin_(sorted(NONGYNE_CLOSED)),
+                NongyneCytologyCase.status.notin_(sorted({*NONGYNE_CLOSED, *NONGYNE_REVIEW})),
             ).update({"status": "stained"}, synchronize_session=False)
 
         db.commit()

@@ -38,6 +38,33 @@ export const canReviewGyneQc = (roles?: string[] | null): boolean =>
     (GYNE_QC_REVIEWER_ROLES as readonly string[]).includes(r),
   );
 
+/** Who signs out a non-gyne report. Matches CAN_SIGN_OUT_NONGYNE_CYTO in
+ *  backend/app/core/roles.py: change both together. */
+export const NONGYNE_SIGN_OUT_ROLES: readonly UserRole[] = [
+  "admin",
+  "pathologist",
+  "senior_pathologist",
+];
+
+export const canSignOutNongyne = (roles?: string[] | null): boolean =>
+  (roles ?? []).some((r) =>
+    (NONGYNE_SIGN_OUT_ROLES as readonly string[]).includes(r),
+  );
+
+/** Who approves an out-lab result, and so who may replace its PDF once it is
+ *  approved. Matches CAN_APPROVE_OUTLAB_RESULT in backend/app/core/roles.py:
+ *  change both together. */
+export const OUTLAB_RESULT_APPROVER_ROLES: readonly UserRole[] = [
+  "admin",
+  "pathologist",
+  "senior_pathologist",
+];
+
+export const canApproveOutlabResult = (roles?: string[] | null): boolean =>
+  (roles ?? []).some((r) =>
+    (OUTLAB_RESULT_APPROVER_ROLES as readonly string[]).includes(r),
+  );
+
 export const ROLE_OPTIONS = Object.entries(ROLES).map(([value, meta]) => ({
   value: value as UserRole,
   label: meta.label,

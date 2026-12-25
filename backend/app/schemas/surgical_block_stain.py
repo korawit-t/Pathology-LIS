@@ -159,6 +159,13 @@ class StainingRunResponse(BaseModel):
     details: List[StainingRunDetailResponse] = []
     model_config = ConfigDict(from_attributes=True)
 
+
+class StainingRunWithStainsResponse(BaseModel):
+    """GET /stain-runs/{run_id} (crud.stain_run.get_run_details)."""
+    run_info: StainingRunResponse
+    stains: List[StainResponse] = []
+
+
 # --- Outlab Run Details ---
 class OutlabStainOrder(StainResponse):
     """The slide an outlab run detail sent. A non-gyne slide has no block."""

@@ -146,7 +146,9 @@ export const PAGE_PERMISSIONS: Record<PageKey, UserRole[]> = {
   "outlab-run-list": ["histo", "lab_manager", "admin"],
   "outlab-consult-list": ["admin", "lab_manager", "pathologist", "histo"],
   "outlab-consult-run-list": ["admin", "lab_manager", "pathologist", "histo"],
-  "outlab-test-queue": ["admin", "lab_manager", "cytotechnologist", "register"],
+  // Pathologists too: once a result is approved only they (or admin) may
+  // replace its PDF, and this is the page that does it.
+  "outlab-test-queue": ["admin", "lab_manager", "cytotechnologist", "register", "pathologist", "senior_pathologist"],
   "billing-management": ["admin", "lab_manager"],
   "hospital-billing": ["admin", "lab_manager"],
   "stat-review": ["admin", "lab_manager", "senior_pathologist"],

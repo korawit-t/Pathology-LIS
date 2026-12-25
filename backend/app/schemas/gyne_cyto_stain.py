@@ -62,3 +62,53 @@ class GyneStainRunCreate(BaseModel):
     stain_ids: List[int]
     run_name: Optional[str] = None
     # ไม่ต้องใส่ type="gyne" แล้วเพราะเราแยก Endpoint ชัดเจน
+
+
+# The part of a User a run may show. Without it the whole row goes out,
+# hashed_password included.
+class OperatorInfo(BaseModel):
+    id: int
+    full_name: Optional[str] = None
+    username: Optional[str] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class GyneStainOrderInfo(BaseModel):
+    id: int
+    case_id: int
+    accession_no: Optional[str] = None
+    slide_no: Optional[int] = None
+    status: Optional[str] = None
+    is_printed: Optional[bool] = False
+    test: Optional[APTestSimple] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class GyneStainRunDetailResponse(BaseModel):
+    id: int
+    stain_id: int
+    stain_order: Optional[GyneStainOrderInfo] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class GyneStainRunResponse(BaseModel):
+    id: int
+    run_no: Optional[str] = None
+    stainer_id: Optional[str] = None
+    status: Optional[str] = None
+    operator_id: Optional[int] = None
+    operator: Optional[OperatorInfo] = None
+    created_at: Optional[datetime] = None
+    details: List[GyneStainRunDetailResponse] = []
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class GyneStainRunListResponse(BaseModel):
+    total: int
+    items: List[GyneStainRunResponse]
+    skip: int
+    limit: int

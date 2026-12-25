@@ -120,7 +120,7 @@ const StainingRunDetails: React.FC<Props> = ({ runId, onBack }) => {
       title: "Accession No.",
       key: "accession_no",
       render: (_, r) => {
-        const accNo = r.stain_order.block?.specimen?.case?.accession_no;
+        const accNo = r.stain_order.accession_no;
         return (
           <Text strong style={{ fontSize: 13 }}>
             {accNo || "—"}
@@ -133,13 +133,9 @@ const StainingRunDetails: React.FC<Props> = ({ runId, onBack }) => {
       key: "block_no",
       width: 80,
       render: (_, r) => {
-        const blk = r.stain_order.block;
-        const label = blk
-          ? `${blk.specimen_label ?? ""}${blk.block_no ?? ""}`
-          : "—";
         return (
           <Tag color="blue" style={{ fontWeight: 600 }}>
-            {label}
+            {r.stain_order.block_code || "—"}
           </Tag>
         );
       },

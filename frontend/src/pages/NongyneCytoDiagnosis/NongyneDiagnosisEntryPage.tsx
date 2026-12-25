@@ -504,7 +504,7 @@ const NongyneDiagnosisEntryPage: React.FC<NongyneDiagnosisEntryPageProps> = (
       if (onBack) setTimeout(onBack, 800);
     } catch (err) {
       logger.error(err);
-      message.error("Failed to send to pathologist.");
+      message.error(getErrorDetail(err) ?? "Failed to send to pathologist.");
     } finally {
       setSubmitting(false);
     }
