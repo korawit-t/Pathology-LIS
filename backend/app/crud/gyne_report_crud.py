@@ -11,6 +11,7 @@ from app.schemas.report_approval import ReportApproveRequest
 from app.utils.report_approval import APPROVE_ACTIONS, REJECT_ACTIONS, assert_awaiting_approval
 from app.utils.release_guard import assert_not_cancelled
 from app.utils.time import local_now
+from app.utils.cosign_guard import assert_can_cosign
 
 
 def process_gyne_report_approval(
@@ -155,10 +156,12 @@ def process_gyne_cosign(
             GyneReportSigner.user_id == current_user.id,
             GyneReportSigner.role != "primary",
         )
+        .order_by(GyneReportSigner.signed_at.isnot(None), GyneReportSigner.id)
         .first()
     )
     if not signer:
         raise HTTPException(status_code=403, detail="You are not a co-signer on this report.")
+    assert_can_cosign(signer.report, signer)
 
     now = local_now()
     signer.signed_at = now

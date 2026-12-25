@@ -1,8 +1,7 @@
 """Router-level tests for app/routers/wsi_links.py. The crud layer
 (app/crud/wsi_slide_link.py) already has coverage in test_wsi_slide_link.py
-— this is RBAC (a real per-route mix: CAN_VIEW_WSI for list,
-get_current_active_user for create/update, CAN_MANAGE_SYSTEM_SETTINGS for
-delete — documented as-is, not assumed to be a bug) + wiring. Clinician and
+— this is RBAC (CAN_VIEW_WSI for list/create/update,
+CAN_MANAGE_SYSTEM_SETTINGS for delete) + wiring. Clinician and
 hospital accounts are refused on every route by InternalStaffOnly."""
 
 import uuid
@@ -27,8 +26,7 @@ class TestRbac:
     def test_pathologist_can_list(self, pathologist_client):
         assert pathologist_client.get("/wsi-links").status_code == 200
 
-    def test_any_lab_role_can_create(self, db, staff_client, admin_user):
-        # create only needs get_current_active_user, not CAN_VIEW_WSI.
+    def test_histo_can_create(self, db, staff_client, admin_user):
         registrar, _ = admin_user
         _, specimen = make_signable_case(db, registrar_id=registrar.id)
         block = make_block(db, specimen.id)
@@ -85,8 +83,8 @@ class TestCrudWiring:
 
     def test_delete_existing(self, db, admin_client, admin_user):
         # admin_client for both create and delete — CAN_MANAGE_SYSTEM_SETTINGS
-        # gates delete, and admin also satisfies create's
-        # get_current_active_user, so one client covers the whole flow.
+        # gates delete, and admin also satisfies create's CAN_VIEW_WSI, so one
+        # client covers the whole flow.
         registrar, _ = admin_user
         _, specimen = make_signable_case(db, registrar_id=registrar.id)
         block = make_block(db, specimen.id)

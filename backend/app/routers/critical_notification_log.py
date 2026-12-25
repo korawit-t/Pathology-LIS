@@ -18,7 +18,7 @@ from app.models.surgical_specimen import SurgicalSpecimen
 from app.models.gyne_cyto_case import GyneCytologyCase
 from app.models.nongyne_cyto_case import NongyneCytologyCase
 from app.models.patient import Patient
-from app.dependencies.auth import get_current_user
+from app.core.roles import CAN_MANAGE_CRITICAL_NOTIFICATION_LOG, CAN_SEND_CRITICAL_NOTIFICATION
 from app.utils.patient_name import full_patient_name
 from app.services.his_hospital import is_his_patient
 from app.services.notification_service import (
@@ -155,7 +155,7 @@ def list_all(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, le=200),
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    _: User = Depends(CAN_MANAGE_CRITICAL_NOTIFICATION_LOG),
 ):
     return crud.get_all(db, skip=skip, limit=limit, case_type=case_type, notification_type=notification_type)
 
@@ -165,7 +165,7 @@ def list_by_case(
     case_id: int,
     case_type: str,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    _: User = Depends(CAN_SEND_CRITICAL_NOTIFICATION),
 ):
     return crud.get_by_case(db, case_id=case_id, case_type=case_type)
 
@@ -174,7 +174,7 @@ def list_by_case(
 async def create(
     obj_in: CriticalNotificationLogCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(CAN_SEND_CRITICAL_NOTIFICATION),
 ):
     sent_names, failed_names = [], []
     if obj_in.channel_ids:
@@ -241,7 +241,7 @@ def update_recipient(
     record_id: int,
     obj_in: CriticalNotificationLogUpdate,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    _: User = Depends(CAN_MANAGE_CRITICAL_NOTIFICATION_LOG),
 ):
     record = crud.update_recipient(db, record_id=record_id, obj_in=obj_in)
     if not record:

@@ -28,8 +28,8 @@ class TestRbacAndAuth:
     def test_requires_authentication(self, client):
         assert client.get("/critical-notification-logs").status_code == 401
 
-    def test_any_lab_role_can_list(self, staff_client):
-        assert staff_client.get("/critical-notification-logs").status_code == 200
+    def test_admin_can_list(self, admin_client):
+        assert admin_client.get("/critical-notification-logs").status_code == 200
 
 
 class TestCreate:
@@ -156,16 +156,16 @@ class TestListByCase:
 
 
 class TestUpdateRecipient:
-    def test_update_missing_returns_404(self, pathologist_client):
-        r = pathologist_client.patch("/critical-notification-logs/999999", json={"recipient_name": "Dr. X"})
+    def test_update_missing_returns_404(self, admin_client):
+        r = admin_client.patch("/critical-notification-logs/999999", json={"recipient_name": "Dr. X"})
         assert r.status_code == 404
 
-    def test_update_existing_recipient(self, db, pathologist_client, admin_user):
+    def test_update_existing_recipient(self, db, admin_client, admin_user):
         registrar, _ = admin_user
         case, _ = make_signable_case(db, registrar_id=registrar.id)
-        created = pathologist_client.post("/critical-notification-logs", json=_log_payload(case.id)).json()
+        created = admin_client.post("/critical-notification-logs", json=_log_payload(case.id)).json()
 
-        r = pathologist_client.patch(
+        r = admin_client.patch(
             f"/critical-notification-logs/{created['id']}", json={"recipient_name": "Dr. Updated"}
         )
 

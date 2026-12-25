@@ -19,6 +19,7 @@ from app.enums.case_status import CaseStatus
 from app.crud import his_export_log as his_export_crud
 from app.crud.surgical_report import build_surgical_export_payload
 from app.crud.surgical_block_stain import mark_case_stains_released, unmark_unreleased_stains
+from app.utils.cosign_guard import assert_can_cosign
 
 
 def _round_of(db: Session, report: SurgicalReport) -> int:
@@ -163,10 +164,12 @@ def process_cosign(
             ReportSigner.user_id == current_user.id,
             ReportSigner.role != "primary",
         )
+        .order_by(ReportSigner.signed_at.isnot(None), ReportSigner.id)
         .first()
     )
     if not signer:
         raise HTTPException(status_code=403, detail="You are not a co-signer on this report.")
+    assert_can_cosign(signer.report, signer)
 
     now = local_now()
     signer.signed_at = now
