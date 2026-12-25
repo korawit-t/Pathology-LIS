@@ -189,6 +189,37 @@ CAN_DISPATCH_SLIDES = RoleChecker(["admin", "lab_manager", "histo"])
 # reads it.
 CAN_READ_AUDIT_LOG = RoleChecker(["admin"])
 
+# --- Critical / malignancy alerts ---
+# Sending an alert broadcasts a patient's name, HN and result to the clinicians'
+# chat groups, and a case's alerts say what it was flagged as before release.
+# The people who sign cases out (the three sign-off pages) do both. The whole
+# log, and correcting who was told, belong to the admin's Critical Notification
+# Log page.
+CAN_SEND_CRITICAL_NOTIFICATION = RoleChecker(
+    ["admin", "lab_manager", "pathologist", "senior_pathologist", "cytotechnologist"]
+)
+CAN_MANAGE_CRITICAL_NOTIFICATION_LOG = RoleChecker(["admin"])
+
+# --- Shared templates ---
+# Everyone in the lab inserts these into their work, so a change lands in other
+# people's reports. Writing follows the pages that hold the edit buttons;
+# reading stays open to all lab staff.
+CAN_MANAGE_DIAGNOSTIC_TEMPLATE = RoleChecker(
+    ["admin", "lab_manager", "pathologist", "senior_pathologist", "cytotechnologist"]
+)
+# Gross page, and the gross text on the non-gyne diagnosis pages.
+CAN_MANAGE_GROSS_TEMPLATE = RoleChecker(
+    ["admin", "lab_manager", "gross", "pathologist", "senior_pathologist", "cytotechnologist"]
+)
+# Master Data, and the specimen section of the gross and surgical report pages.
+CAN_MANAGE_SPECIMEN_TEMPLATE = RoleChecker(
+    ["admin", "lab_manager", "gross", "pathologist", "senior_pathologist"]
+)
+# The surgical and non-gyne stain ordering pages.
+CAN_MANAGE_STAIN_PANEL = RoleChecker(
+    ["admin", "lab_manager", "pathologist", "senior_pathologist", "cytotechnologist"]
+)
+
 # Closes a whole router to clinician/hospital accounts; see InternalStaffOnly.
 # Applied in main.py to every router no referring-side page calls. Routers
 # those pages do call declare their own InternalStaffOnly(open_to_external=...).

@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from typing import List, Optional
 from app.db.database import get_db
 from app.models.specimen_template import SpecimenTemplate
+from app.core.roles import CAN_MANAGE_SPECIMEN_TEMPLATE
 from app.dependencies.auth import get_current_user
 from pydantic import ConfigDict, BaseModel, Field
 
@@ -66,7 +67,7 @@ def get_all_templates(
     return q.order_by(SpecimenTemplate.sort_order.asc(), SpecimenTemplate.name.asc()).all()
 
 
-@router.post("", response_model=SpecimenTemplateSchema)
+@router.post("", response_model=SpecimenTemplateSchema, dependencies=[Depends(CAN_MANAGE_SPECIMEN_TEMPLATE)])
 def add_template(payload: SpecimenTemplateCreate, db: Session = Depends(get_db)):
     exists = db.query(SpecimenTemplate).filter(
         SpecimenTemplate.name == payload.name,
@@ -99,7 +100,7 @@ def add_template(payload: SpecimenTemplateCreate, db: Session = Depends(get_db))
     return new_item
 
 
-@router.patch("/reorder", response_model=List[SpecimenTemplateSchema])
+@router.patch("/reorder", response_model=List[SpecimenTemplateSchema], dependencies=[Depends(CAN_MANAGE_SPECIMEN_TEMPLATE)])
 def reorder_templates(payload: SpecimenTemplateReorderRequest, db: Session = Depends(get_db)):
     """Persist drag-and-drop order from the Cytology Specimen Type Manager."""
     items = (
@@ -124,7 +125,7 @@ def reorder_templates(payload: SpecimenTemplateReorderRequest, db: Session = Dep
 
 
 # 📝 เพิ่ม Route สำหรับแก้ไข (PATCH)
-@router.patch("/{item_id}", response_model=SpecimenTemplateSchema)
+@router.patch("/{item_id}", response_model=SpecimenTemplateSchema, dependencies=[Depends(CAN_MANAGE_SPECIMEN_TEMPLATE)])
 def update_template(
     item_id: int, payload: SpecimenTemplateUpdate, db: Session = Depends(get_db)
 ):
@@ -161,7 +162,7 @@ def update_template(
     return item
 
 
-@router.delete("/{item_id}")
+@router.delete("/{item_id}", dependencies=[Depends(CAN_MANAGE_SPECIMEN_TEMPLATE)])
 def delete_template(item_id: int, db: Session = Depends(get_db)):
     item = db.query(SpecimenTemplate).get(item_id)
     if not item:

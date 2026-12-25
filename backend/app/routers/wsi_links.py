@@ -5,7 +5,6 @@ from sqlalchemy.orm import Session
 
 from app.db.database import get_db
 from app.core.roles import CAN_VIEW_WSI, CAN_MANAGE_SYSTEM_SETTINGS
-from app.dependencies.auth import get_current_active_user
 from app.models.user import User
 from app.schemas.wsi_slide_link import WsiSlideLinkCreate, WsiSlideLinkResponse, WsiSlideLinkUpdate
 from app.crud import wsi_slide_link as crud
@@ -36,7 +35,7 @@ def list_links(
 def create_link(
     data: WsiSlideLinkCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(CAN_VIEW_WSI),
 ):
     return crud.create_link(db, data, linked_by_id=current_user.id)
 
@@ -46,7 +45,7 @@ def update_link(
     link_id: int,
     data: WsiSlideLinkUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(CAN_VIEW_WSI),
 ):
     link = crud.get_link_by_id(db, link_id)
     if not link:

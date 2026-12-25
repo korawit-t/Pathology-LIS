@@ -29,6 +29,7 @@ from app.crud import his_export_log as his_export_crud
 from app.crud import outlab_consult_request as consult_crud
 from app.crud import cyto_path_correlation as cyto_path_qc
 from app.crud import nongyne_cyto_stain as nongyne_stain_crud
+from app.utils.cosign_guard import assert_can_cosign
 
 _BKK = ZoneInfo("Asia/Bangkok")
 
@@ -929,10 +930,12 @@ def process_nongyne_cosign(
             NongyneReportSigner.user_id == current_user.id,
             NongyneReportSigner.role != "primary",
         )
+        .order_by(NongyneReportSigner.signed_at.isnot(None), NongyneReportSigner.id)
         .first()
     )
     if not signer:
         raise HTTPException(status_code=403, detail="You are not a co-signer on this report.")
+    assert_can_cosign(signer.report, signer)
 
     now = local_now()
     signer.signed_at = now

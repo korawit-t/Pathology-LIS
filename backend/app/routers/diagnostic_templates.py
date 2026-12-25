@@ -8,6 +8,7 @@ from app.schemas.diagnostic_template import (
     DiagnosticTemplateUpdate,
 )
 from app.crud import diagnostic_template as crud
+from app.core.roles import CAN_MANAGE_DIAGNOSTIC_TEMPLATE
 from app.dependencies.auth import get_current_user
 
 router = APIRouter(
@@ -18,8 +19,7 @@ router = APIRouter(
 
 
 @router.post(
-    "", response_model=DiagnosticTemplateResponse, status_code=status.HTTP_201_CREATED
-)
+    "", response_model=DiagnosticTemplateResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(CAN_MANAGE_DIAGNOSTIC_TEMPLATE)])
 def create_template(template: DiagnosticTemplateCreate, db: Session = Depends(get_db)):
     return crud.create_diagnostic_template(db=db, template=template)
 
@@ -42,7 +42,7 @@ def read_template(template_id: int, db: Session = Depends(get_db)):
     return db_template
 
 
-@router.patch("/{template_id}", response_model=DiagnosticTemplateResponse)
+@router.patch("/{template_id}", response_model=DiagnosticTemplateResponse, dependencies=[Depends(CAN_MANAGE_DIAGNOSTIC_TEMPLATE)])
 def update_template(
     template_id: int, template: DiagnosticTemplateUpdate, db: Session = Depends(get_db)
 ):
@@ -54,7 +54,7 @@ def update_template(
     return db_template
 
 
-@router.delete("/{template_id}")
+@router.delete("/{template_id}", dependencies=[Depends(CAN_MANAGE_DIAGNOSTIC_TEMPLATE)])
 def delete_template(template_id: int, db: Session = Depends(get_db)):
     success = crud.delete_diagnostic_template(db, template_id=template_id)
     if not success:
