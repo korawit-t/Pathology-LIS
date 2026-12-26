@@ -12,6 +12,10 @@ import pytest
 from app.crud.nongyne_diagnosis import create_nongyne_diagnosis
 from app.crud.surgical_diagnosis import bulk_save_draft_orchestrator
 from app.models.audit_log import AuditLog
+from app.models.llm_profile import LlmProfile
+from app.models.notification_channel import NotificationChannel
+from app.models.notification_rule import NotificationRule
+from app.models.scheduled_notification_rule import ScheduledNotificationRule
 from app.models.nongyne_cyto_report import NongyneCytoReport, NongyneReportStatus
 from app.models.surgical_diagnosis import SurgicalDiagnosis
 from app.models.surgical_report import ReportStatus, SurgicalReport
@@ -21,10 +25,12 @@ from app.context import current_user_id, current_ip
 from app.schemas.nongyne_diagnosis import NongyneDiagnosisCreate
 from tests.factories import (
     build_bulk_save_payload,
+    make_bare_gyne_case,
     make_bare_nongyne_case,
     make_hospital,
     make_patient,
     make_signable_case,
+    make_system_setting,
 )
 
 
@@ -289,3 +295,92 @@ class TestPatientIdentity:
         (entry,) = _updates(db, "Patient", patient.id)
         assert entry.old_values == {"name": "Somchai", "cid": old_cid}
         assert entry.new_values == {"name": "Somsak", "cid": patient.cid}
+
+
+class TestCytologyCases:
+    """Editing, cancelling and deleting a surgical case were on record; doing
+    the same to a gyne or non-gyne case left nothing."""
+
+    @pytest.mark.parametrize("kind, resource_type, make_case", [
+        ("gyne", "GyneCytologyCase", make_bare_gyne_case),
+        ("nongyne", "NongyneCytologyCase", make_bare_nongyne_case),
+    ])
+    def test_edit_cancel_and_delete(self, db, admin_client, admin_user, kind, resource_type, make_case):
+        user, _ = admin_user
+        case, mistake = (make_case(db, registrar_id=user.id) for _ in range(2))
+        mistake_id, mistake_no = mistake.id, mistake.accession_no
+        case.collection_site = "Cervix"
+        db.commit()
+        seen = {entry.id for c in (case, mistake) for entry in _logs_for(db, resource_type, c.id)}
+        url = f"/{kind}-cytology"
+
+        assert admin_client.patch(f"{url}/{case.id}", json={"collection_site": "Vaginal vault"}).status_code == 200
+        assert admin_client.post(f"{url}/{case.id}/cancel", json={"reason": "Wrong patient"}).status_code == 200
+        assert admin_client.delete(f"{url}/{mistake_id}").status_code == 204
+
+        db.expire_all()
+        edit, cancel, delete = [
+            entry
+            for case_id in (case.id, mistake_id)
+            for entry in sorted(_logs_for(db, resource_type, case_id), key=lambda e: e.id)
+            if entry.id not in seen
+        ]
+        assert {entry.user_id for entry in (edit, cancel, delete)} == {user.id}
+        assert (edit.action, edit.old_values, edit.new_values) == (
+            "UPDATE", {"collection_site": "Cervix"}, {"collection_site": "Vaginal vault"}
+        )
+        assert cancel.action == "UPDATE"
+        assert cancel.new_values["is_cancelled"] is True
+        assert cancel.new_values["cancel_reason"] == "Wrong patient"
+        assert (delete.action, delete.old_values["accession_no"]) == ("DELETE", mistake_no)
+
+
+class TestSettings:
+    def test_turning_a_rule_off_is_logged(self, db, admin_client, admin_user):
+        setting = make_system_setting(db, enable_gyne_qc_system=True, require_all_gyne_sign=True)
+
+        r = admin_client.patch("/system-settings/update", json={"enable_gyne_qc_system": False, "require_all_gyne_sign": True})
+        assert r.status_code == 200, r.text
+
+        (entry,) = _updates(db, "SystemSetting", setting.id)
+        assert entry.user_id == admin_user[0].id
+        assert entry.old_values == {"enable_gyne_qc_system": True}
+        assert entry.new_values == {"enable_gyne_qc_system": False}
+
+    def test_a_new_channel_target_is_logged_without_the_credentials(self, db):
+        channel = NotificationChannel(platform="slack", name="Alerts", credentials={"token": "s3cret-one"})
+        db.add(channel)
+        db.commit()
+        channel_id = channel.id
+        channel.credentials = {"token": "s3cret-two"}
+        db.commit()
+        db.delete(channel)
+        db.commit()
+
+        create, update, delete = sorted(
+            _logs_for(db, "NotificationChannel", channel_id), key=lambda e: e.id
+        )
+        assert [e.action for e in (create, update, delete)] == ["CREATE", "UPDATE", "DELETE"]
+        assert create.new_values["name"] == delete.old_values["name"] == "Alerts"
+        assert update.old_values["credentials"] != update.new_values["credentials"]
+        for entry in (create, update, delete):
+            assert "s3cret" not in f"{entry.old_values} {entry.new_values}"
+
+    @pytest.mark.parametrize("make, field, old, new", [
+        (lambda: NotificationRule(event_key=f"e_{uuid.uuid4().hex[:8]}", channel_ids=[1]), "channel_ids", [1], [2]),
+        (lambda: ScheduledNotificationRule(rule_type="outlab", channel_ids=[1]), "channel_ids", [1], [2]),
+        (lambda: LlmProfile(display_name="Local", model="m", base_url="http://ai.lan"),
+         "base_url", "http://ai.lan", "http://elsewhere"),
+    ], ids=["rule", "scheduled_rule", "llm_profile"])
+    def test_where_results_are_sent_is_logged(self, db, make, field, old, new):
+        row = make()
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+        setattr(row, field, new)
+        db.commit()
+
+        (entry,) = _updates(db, type(row).__name__, row.id)
+        assert (entry.old_values, entry.new_values) == ({field: old}, {field: new})
+        db.delete(row)
+        db.commit()

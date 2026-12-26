@@ -197,6 +197,10 @@ def open_consult(
     destination_lab: str | None = None,
     user_id: int | None = None,
 ) -> OutlabConsultRequest:
+    # Requests for one case take turns from here on. The lock has to come
+    # before the look for an open round: two people asking at the same moment
+    # would otherwise both find none, and the case ends up with two.
+    get_case(db, case_type, case.id, for_update=True)
     active = get_active(db, case_type, case.id)
     if active is not None:
         raise HTTPException(
@@ -205,8 +209,6 @@ def open_consult(
                    "finish or cancel it before requesting another one.",
         )
 
-    # Serializes seq allocation for this case under concurrent requests.
-    get_case(db, case_type, case.id, for_update=True)
     last_seq = (
         db.query(func.max(OutlabConsultRequest.seq))
         .filter(*_case_filter(case_type, case.id))
@@ -264,6 +266,10 @@ def apply_case_flag(
       or released stay on record.
     - a reason updates the open consult's reason.
     """
+    if flag is True:
+        # Same lock as open_consult, taken before looking: a save that lands
+        # just after somebody else's request finds that round and carries on.
+        get_case(db, case_type, case.id, for_update=True)
     active = get_active(db, case_type, case.id)
     if flag is True and active is None and get_latest(db, case_type, case.id) is None:
         open_consult(db, case_type, case, reason=reason, user_id=user_id)
@@ -308,7 +314,7 @@ def dispatch(
 ) -> OutlabConsultRequest:
     """Put the case's consult in a run. A case with no open consult gets one;
     one already out stays `sent` (more material for the same consult)."""
-    case = get_case(db, case_type, case_id)
+    case = get_case(db, case_type, case_id, for_update=True)
     active = get_active(db, case_type, case_id)
     if active is None:
         active = open_consult(

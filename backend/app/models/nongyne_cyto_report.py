@@ -58,6 +58,8 @@ class NongyneCytoReport(Base):
     # --- Specimen Info Snapshot ---
     specimen_type = Column(String, nullable=True)
     collection_site = Column(String, nullable=True)
+    collect_at = Column(DateTime, nullable=True)
+    registered_at = Column(DateTime, nullable=True)
 
     # --- Diagnostic Content Snapshot (from NongyneDiagnosis) ---
     gross_description = Column(Text, nullable=True)

@@ -4,7 +4,7 @@ from app.models.gyne_cyto_report import GyneCytoReport, GyneReportStatus, GyneRe
 from app.models.gyne_cyto_case import GyneCytologyCase
 from app.models.cyto_approval_log import CytoReportAuditLog
 from app.crud.gyne_qc_guard import QC_BYPASS_BLOCKED, assert_not_awaiting_qc, deny
-from app.crud.gyne_cyto_report import outstanding_signatures_detail
+from app.crud.gyne_cyto_report import freeze_signer_names, outstanding_signatures_detail
 from app.crud.system_setting import get_master_settings
 from app.models.user import User
 from app.schemas.report_approval import ReportApproveRequest
@@ -112,7 +112,8 @@ def process_gyne_report_approval(
         signer.signed_at = now
         signer.agreement = req.agreement
         signer.agreement_note = req.agreement_note
-        
+        freeze_signer_names(db, db_report)
+
         if db_report.case_id is not None:
             db_case = db.query(GyneCytologyCase).filter(GyneCytologyCase.id == db_report.case_id).first()
             if db_case:
