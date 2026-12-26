@@ -13,6 +13,7 @@ import { Typography } from "antd";
 import dayjs from "dayjs";
 import PageContainer from "../../components/Layout/PageContainer";
 import ReportPreviewModal from "../../components/ReportPreviewModal";
+import { useLatestCall } from "../../hooks/useLatestCall";
 import { useSurgicalData } from "../SurgicalCase/hooks/useSurgicalData";
 import { useGyneCytoData } from "../GyneCytologyCase/hooks/useGyneCytoData";
 import { useNongyneData } from "../NongyneCase/hooks/useNongyneData";
@@ -317,11 +318,14 @@ const UnifiedAccession: React.FC = () => {
   const [modalConsultLoading, setModalConsultLoading] = useState(false);
   const [blockLocationMap, setBlockLocationMap] = useState<Record<number, string>>({});
 
+  const startDetailLoad = useLatestCall();
+
   const closeDetailModal = useCallback(() => {
+    startDetailLoad();
     setDetailModal({ open: false, row: null });
     setModalReports([]); setModalCaseData(null);
     setModalOutlabRuns([]); setModalConsultRuns([]);
-  }, []);
+  }, [startDetailLoad]);
 
   const openDetailModal = useCallback(async (row: UnifiedRow) => {
     // Molecular has its own dedicated result/edit page — not the shared
@@ -331,9 +335,12 @@ const UnifiedAccession: React.FC = () => {
       setSelectedMolecularCaseId(row.id);
       return;
     }
+    const isCurrent = startDetailLoad();
     setDetailModal({ open: true, row });
     setModalReports([]); setModalCaseData(null);
     setModalOutlabRuns([]); setModalConsultRuns([]);
+    setBlockLocationMap({});
+    setModalConsultLoading(false); setModalCaseLoading(false); setModalOutlabLoading(false);
 
     setModalReportsLoading(true);
     try {
@@ -346,20 +353,23 @@ const UnifiedAccession: React.FC = () => {
       } else {
         reports = await NongyneReportService.getReportsByCase(row.id) as never;
       }
+      if (!isCurrent()) return;
       setModalReports(reports ?? []);
     } catch {
+      if (!isCurrent()) return;
       message.error("Failed to load report list");
     } finally {
-      setModalReportsLoading(false);
+      if (isCurrent()) setModalReportsLoading(false);
     }
 
     setModalConsultLoading(true);
     OutlabConsultRunService.getRuns({ limit: 500 })
       .then((runs) => {
+        if (!isCurrent()) return;
         setModalConsultRuns(runs.filter((r) => r.details.some((d) => d.case_id === row.id && d.case_type === row.type)));
       })
       .catch(() => {})
-      .finally(() => setModalConsultLoading(false));
+      .finally(() => { if (isCurrent()) setModalConsultLoading(false); });
 
     if (row.type === "surgical") {
       setModalCaseLoading(true);
@@ -369,9 +379,11 @@ const UnifiedAccession: React.FC = () => {
           SurgicalCaseService.getCaseById(row.id),
           SurgicalBlockStainService.getOutlabRuns({ limit: 500 }).catch(() => [] as OutlabStainRun[]),
         ]);
+        if (!isCurrent()) return;
         setModalCaseData(caseData);
         BlockStorageService.searchByAccession(row.accession_no)
           .then((runs) => {
+            if (!isCurrent()) return;
             const map: Record<number, string> = {};
             for (const run of runs) {
               for (const detail of run.details ?? []) {
@@ -388,11 +400,13 @@ const UnifiedAccession: React.FC = () => {
         );
       } catch {
       } finally {
-        setModalCaseLoading(false);
-        setModalOutlabLoading(false);
+        if (isCurrent()) {
+          setModalCaseLoading(false);
+          setModalOutlabLoading(false);
+        }
       }
     }
-  }, []);
+  }, [startDetailLoad]);
 
   // ---- Edit modal ----
   const openEditModal = useCallback((row: UnifiedRow) => {

@@ -16,6 +16,9 @@ interface PreparePayloadProps {
   diagnosisMode: "individual" | "integrated" | "clean";
   user: User;
   baseDiagnosisId?: number;
+  /** Gross text per specimen as loaded. Without it every text on the form is
+   * returned, which suits comparing two states of the form. */
+  baseGross?: Record<string, string>;
   finalizeData?: {
     stain_quality?: string;
     tissue_quality?: string;
@@ -34,6 +37,7 @@ export const prepareBulkSavePayload = ({
   diagnosisMode,
   user,
   baseDiagnosisId,
+  baseGross,
   finalizeData,
 }: PreparePayloadProps): BulkSaveDraft => {
   const formValues = form.getFieldsValue(true);
@@ -88,7 +92,8 @@ export const prepareBulkSavePayload = ({
   // 🚩 3. จัดการ Gross
   const grossMap: Record<string, string> = {};
   Object.keys(formValues.gross_descriptions || {}).forEach((specId) => {
-    grossMap[specId] = formValues.gross_descriptions[specId] || "";
+    const text = formValues.gross_descriptions[specId] || "";
+    if (!baseGross || text !== (baseGross[specId] ?? "")) grossMap[specId] = text;
   });
 
   return {
@@ -108,6 +113,7 @@ export const prepareBulkSavePayload = ({
       ? formValues.consult_report_out_at.toISOString()
       : null,
     gross_descriptions: grossMap,
+    base_gross_descriptions: baseGross,
     diagnoses: diagnosesMap,
     case_diagnosis_text:
       diagnosisMode === "integrated" || diagnosisMode === "clean"

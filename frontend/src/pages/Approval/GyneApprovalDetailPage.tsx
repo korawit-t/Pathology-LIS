@@ -83,47 +83,12 @@ const GyneApprovalDetailPage: React.FC<GyneApprovalDetailPageProps> = ({
   const fetchData = async (id: number) => {
     setFetching(true);
     try {
-      // 1. Try to find if this is a Case ID and get the pending report from it
-      // Because PendingApprovalList usually passes Case ID for Gyne
-      let targetReportId = id;
-      let data: GyneReport | null = null;
-
-      try {
-        const reports = await GyneDiagnosisService.getReportsByCase(id) as unknown as GyneReport[];
-        const pendingReport = reports.find((r) => r.status === "pending_approval" || r.status === "draft");
-        if (pendingReport) {
-          targetReportId = pendingReport.id;
-          data = pendingReport;
-        } else if (reports.length > 0) {
-            // Fallback to latest
-            targetReportId = reports[0].id;
-            data = reports[0];
-        } else {
-             // Maybe it IS a report ID?
-             data = await GyneDiagnosisService.getReportById(id) as unknown as GyneReport;
-             targetReportId = id;
-        }
-      } catch (e) {
-         // If getReportsByCase fails, maybe it's a report ID
-         try {
-            data = await GyneDiagnosisService.getReportById(id) as unknown as GyneReport;
-            targetReportId = id;
-         } catch (e2) {
-            logger.error("Not a valid Case ID or Report ID");
-         }
-      }
-
-      if (data) {
-        setReport(data);
-        // Fetch PDF Blob for preview using the correct Report ID
-        const blob = await GyneDiagnosisService.getReportPdf(targetReportId);
-        const url = URL.createObjectURL(blob);
-        setPdfUrl(url);
-      } else {
-        // Handle not found
-        logger.error("No report found");
-      }
-
+      // `id` is the report's, never the case's: the two number separately, so
+      // report 40 and case 40 are usually different patients.
+      const data = await GyneDiagnosisService.getReportById(id) as unknown as GyneReport;
+      setReport(data);
+      const blob = await GyneDiagnosisService.getReportPdf(data.id);
+      setPdfUrl(URL.createObjectURL(blob));
     } catch (error) {
       logger.error("Load gyne report or PDF failed:", error);
     } finally {

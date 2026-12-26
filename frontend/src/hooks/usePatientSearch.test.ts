@@ -166,4 +166,55 @@ describe("usePatientSearch", () => {
       expect(result.current.patients).toEqual([newPatient, existing]);
     });
   });
+
+  describe("changing from one patient to another", () => {
+    const NUMBERS = { hn: "HN-A", vn: "VN-A", an: "AN-A", lab_number: "LAB-A" };
+    const NONE = { hn: undefined, vn: undefined, an: undefined, lab_number: undefined };
+    const numbersOf = (form: import("antd").FormInstance) =>
+      Object.fromEntries(Object.keys(NUMBERS).map((field) => [field, form.getFieldValue(field)]));
+
+    const setup = (values: Record<string, unknown>) => {
+      const form = makeForm();
+      form.setFieldsValue(values);
+      const { result } = renderHook(() => usePatientSearch(form, hospitals));
+      return { form, result };
+    };
+
+    it("empties the previous patient's numbers when another is picked by name", () => {
+      const { form, result } = setup({ patient_id: 2, ...NUMBERS });
+      act(() => result.current.handlePatientChange(1, 2));
+      expect(numbersOf(form)).toEqual(NONE);
+    });
+
+    it("keeps numbers typed before the first patient was picked", () => {
+      const { form, result } = setup({ patient_id: 2, ...NUMBERS });
+      act(() => result.current.handlePatientChange(undefined, 2));
+      expect(numbersOf(form)).toEqual(NUMBERS);
+    });
+
+    it("keeps them when the same patient is picked again", () => {
+      const { form, result } = setup({ patient_id: 2, ...NUMBERS });
+      act(() => result.current.handlePatientChange(2, 2));
+      expect(numbersOf(form)).toEqual(NUMBERS);
+    });
+
+    it("leaves only the HN that was clicked", () => {
+      const { form, result } = setup({ patient_id: 1, ...NUMBERS });
+      act(() =>
+        result.current.handleSelectSpecificHN(
+          { stopPropagation: vi.fn() } as unknown as React.MouseEvent,
+          "General Hospital: HN-B",
+          2,
+        ),
+      );
+      expect(numbersOf(form)).toEqual({ ...NONE, hn: "HN-B" });
+    });
+
+    it("does not put the previous patient's HN on a newly created one", () => {
+      const { form, result } = setup({ patient_id: 1, ...NUMBERS });
+      act(() => result.current.handlePatientCreationSuccess({ id: 9, name: "Malee" }));
+      expect(form.getFieldValue("patient_id")).toBe(9);
+      expect(numbersOf(form)).toEqual(NONE);
+    });
+  });
 });

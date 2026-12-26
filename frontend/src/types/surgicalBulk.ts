@@ -33,7 +33,12 @@ export interface BulkSaveDraft {
   quality_comment?: string;
 
   // 🚩 2. ข้อมูลระดับ SPECIMEN (ที่จะไปอัปเดตลงตาราง SurgicalSpecimen)
+  /** Only the texts edited on this page: an unedited one sent back would undo
+   * what the gross room has written since the page was opened. */
   gross_descriptions: { [specimen_id: string]: string };
+  /** The gross text of every specimen as this page loaded it. The server
+   * answers 412 when one that is being replaced (or signed) is another by now. */
+  base_gross_descriptions?: { [specimen_id: string]: string };
 
   // 🚩 3. ข้อมูลระดับ DIAGNOSIS (ที่จะไปลงตาราง SurgicalDiagnosis)
   diagnoses: { [specimen_id: string]: DiagnosisData }; // สำหรับรายชิ้น

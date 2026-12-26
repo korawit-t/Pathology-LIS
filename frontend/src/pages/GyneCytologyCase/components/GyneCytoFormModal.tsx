@@ -16,6 +16,7 @@ import type { UploadFile } from "antd";
 import { DeleteOutlined, CloseCircleOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
 import type { Dayjs } from "dayjs";
+import { useLatestCall } from "../../../hooks/useLatestCall";
 import { usePatientSearch } from "../../../hooks/usePatientSearch";
 import { useCaseFileUpload } from "../../../hooks/useCaseFileUpload";
 import { useCaseLifecycleActions } from "../../../hooks/useCaseLifecycleActions";
@@ -61,6 +62,7 @@ const GyneCytoFormModal: React.FC<GyneCytoFormModalProps> = ({
     null,
   );
   const pendingResetRef = React.useRef(false);
+  const startLoad = useLatestCall();
   const {
     fileList,
     setFileList,
@@ -98,6 +100,7 @@ const GyneCytoFormModal: React.FC<GyneCytoFormModalProps> = ({
     setPatients,
     isSearching,
     debouncedSearchPatient,
+    handlePatientChange,
     handleSelectSpecificHN,
     handlePatientCreationSuccess,
   } = usePatientSearch(form, hospitals);
@@ -109,12 +112,14 @@ const GyneCytoFormModal: React.FC<GyneCytoFormModalProps> = ({
   ]);
 
   useEffect(() => {
+    const isCurrent = startLoad();
+    setLoading(false);
     if (open) {
       fetchMasterData();
-      if (editingId) loadEditingData();
+      form.resetFields();
+      setFileList([]);
+      if (editingId) loadEditingData(isCurrent);
       else {
-        form.resetFields();
-        setFileList([]);
         form.setFieldsValue({
           collection_site: "Cervical/Endocervical",
           is_postmenopausal: false,
@@ -156,13 +161,15 @@ const GyneCytoFormModal: React.FC<GyneCytoFormModalProps> = ({
     }
   };
 
-  const loadEditingData = async () => {
+  const loadEditingData = async (isCurrent: () => boolean) => {
     setLoading(true);
     try {
       const data = await GyneCytologyCaseService.getById(editingId!);
+      if (!isCurrent()) return;
       if (data.patient) setPatients([data.patient]);
       setFileList(toUploadFileList(data.request_files));
       setTimeout(() => {
+        if (!isCurrent()) return;
         form.setFieldsValue({
           ...data,
           patient_id: data.patient?.id || data.patient_id,
@@ -185,9 +192,11 @@ const GyneCytoFormModal: React.FC<GyneCytoFormModalProps> = ({
         });
       }, 0);
     } catch (err) {
+      if (!isCurrent()) return;
       message.error("Failed to load case data");
+      onCancel();
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   };
 
@@ -329,6 +338,8 @@ const GyneCytoFormModal: React.FC<GyneCytoFormModalProps> = ({
                 onNewPatient={() => setIsPatientModalOpen(true)}
                 onHisSearch={() => setIsHisModalOpen(true)}
                 onSelectHN={handleSelectSpecificHN}
+                onPatientChange={handlePatientChange}
+                locked={!!editingId}
               />
             </Col>
             <Col span={10}>
@@ -557,6 +568,7 @@ const GyneCytoFormModal: React.FC<GyneCytoFormModalProps> = ({
                 setDepartments,
                 setPatients,
                 backfillExistingPatientTitle: true,
+                onlyPatientId: editingId ? form.getFieldValue("patient_id") : undefined,
               });
 
             form.setFieldsValue({

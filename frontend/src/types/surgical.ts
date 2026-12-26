@@ -232,6 +232,9 @@ export interface SurgicalSpecimenUpdatePayload {
   specimen_name?: string;
   gross_description?: string | null;
   is_entirely_submitted?: boolean;
+  /** The gross text this page had loaded, "" for none. The server answers 412
+   * when the text on record is another one by now. */
+  base_gross_description?: string;
 }
 
 /* ---------------- Blocks & Reports ---------------- */

@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { App as AntdApp } from "antd";
 import SurgicalCaseFormModal from "./index";
 import SurgicalCaseService from "../../../../services/surgicalCaseService";
@@ -194,6 +194,84 @@ describe("SurgicalCaseFormModal", () => {
       await waitFor(() => expect(SurgicalCaseService.updateCase).toHaveBeenCalled());
       const [, payload] = (SurgicalCaseService.updateCase as ReturnType<typeof vi.fn>).mock.calls[0];
       expect(payload.clinical_diagnosis).toBe("<p>Breast mass, left</p><p>R/O CA</p>");
+    });
+  });
+
+  describe("one case after another in the same form", () => {
+    const getCase = SurgicalCaseService.getCaseById as ReturnType<typeof vi.fn>;
+    const caseOf = (id: number) => ({
+      id,
+      accession_no: `S26-0000${id}`,
+      patient: { id, name: `Patient${id}`, ln: "Test" },
+      patient_id: id,
+      hospital_id: 1,
+      hn: `HN-${id}`,
+      request_files: [{ id: id * 10, file_name: `request-${id}.pdf`, file_path: "x" }],
+    });
+    const hn = () => screen.getByLabelText("HN") as HTMLInputElement;
+    const deferred = () => {
+      let resolve!: (v: unknown) => void;
+      let reject!: (e: unknown) => void;
+      const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+      return { promise, resolve, reject };
+    };
+    const modal = (props: Partial<React.ComponentProps<typeof SurgicalCaseFormModal>>) => (
+      <AntdApp>
+        <SurgicalCaseFormModal open editingId={null} onCancel={vi.fn()} onSuccess={vi.fn()} {...props} />
+      </AntdApp>
+    );
+
+    it("does not bring a file chosen for the last case into the next one", async () => {
+      const view = render(modal({}));
+      await screen.findByText("Register New Specimen");
+      const file = new File(["x"], "patient-a.pdf", { type: "application/pdf" });
+      fireEvent.change(document.querySelector('input[type="file"]') as Element, {
+        target: { files: [file] },
+      });
+      expect(await screen.findByText("patient-a.pdf")).toBeInTheDocument();
+      fireEvent.change(hn(), { target: { value: "HN-A" } });
+
+      view.rerender(modal({ open: false }));
+      view.rerender(modal({ open: true }));
+
+      await waitFor(() => expect(screen.queryByText("patient-a.pdf")).not.toBeInTheDocument());
+      expect(hn().value).toBe("");
+    });
+
+    it("ignores the first case when its answer comes after the second is opened", async () => {
+      const slow = deferred();
+      getCase.mockImplementation((id: number) => (id === 7 ? slow.promise : Promise.resolve(caseOf(id))));
+      const view = render(modal({ editingId: 7 }));
+      view.rerender(modal({ editingId: 8 }));
+      await waitFor(() => expect(hn().value).toBe("HN-8"));
+
+      await act(async () => slow.resolve(caseOf(7)));
+
+      expect(hn().value).toBe("HN-8");
+      expect(screen.getByText("request-8.pdf")).toBeInTheDocument();
+      expect(screen.queryByText("request-7.pdf")).not.toBeInTheDocument();
+    });
+
+    it("closes when the case can't be loaded, with nothing of the last one left", async () => {
+      getCase.mockResolvedValueOnce(caseOf(7));
+      const onCancel = vi.fn();
+      const view = render(modal({ editingId: 7, onCancel }));
+      await waitFor(() => expect(hn().value).toBe("HN-7"));
+
+      getCase.mockRejectedValueOnce(new Error("offline"));
+      view.rerender(modal({ editingId: 8, onCancel }));
+
+      await waitFor(() => expect(onCancel).toHaveBeenCalled());
+      expect(hn().value).toBe("");
+      expect(SurgicalCaseService.updateCase).not.toHaveBeenCalled();
+    });
+
+    it("does not let the patient of a registered case be changed", async () => {
+      getCase.mockResolvedValue(caseOf(7));
+      render(modal({ editingId: 7 }));
+      await waitFor(() => expect(hn().value).toBe("HN-7"));
+
+      expect(document.getElementById("patient_id")).toBeDisabled();
     });
   });
 });

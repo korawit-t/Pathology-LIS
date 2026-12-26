@@ -71,6 +71,39 @@ describe("importHisPatient", () => {
     });
   });
 
+  describe("while editing a registered case", () => {
+    const existing = { id: 5, name: "Somchai", ln: "Jaidee", cid: "1234567890123", title_id: 1 };
+
+    it("refuses another person's record before anything is created", async () => {
+      (PatientService.getPatients as ReturnType<typeof vi.fn>).mockResolvedValue([existing]);
+
+      await expect(importHisPatient(baseRecord, makeDeps({ onlyPatientId: 6 }))).rejects.toThrow(
+        /not certain to be the patient of this case/,
+      );
+      expect(TitleService.createTitle).not.toHaveBeenCalled();
+      expect(DepartmentService.createDepartment).not.toHaveBeenCalled();
+      expect(PatientService.createPatient).not.toHaveBeenCalled();
+      expect(PatientService.updatePatient).not.toHaveBeenCalled();
+    });
+
+    it("creates no patient for a record nobody in the LIS matches", async () => {
+      (PatientService.getPatients as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+
+      await expect(importHisPatient(baseRecord, makeDeps({ onlyPatientId: 5 }))).rejects.toThrow();
+      expect(PatientService.createPatient).not.toHaveBeenCalled();
+    });
+
+    it("imports the case's own patient", async () => {
+      (PatientService.getPatients as ReturnType<typeof vi.fn>).mockResolvedValue([existing]);
+
+      const result = await importHisPatient(
+        baseRecord,
+        makeDeps({ titles: [{ id: 1, title: "Mr." }] as never, onlyPatientId: 5 }),
+      );
+      expect(result.patient.id).toBe(5);
+    });
+  });
+
   it("matches an existing patient by CID without creating a new one", async () => {
     const existing = { id: 5, name: "Somchai", ln: "Jaidee", cid: "1234567890123", title_id: 1 };
     (PatientService.getPatients as ReturnType<typeof vi.fn>).mockResolvedValue([existing]);

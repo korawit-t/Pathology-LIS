@@ -34,7 +34,12 @@ class BulkSaveDraft(BaseModel):
     # --- ส่วนที่ 2: ข้อมูลที่จะไป SurgicalSpecimen ---
     # 🚩 ห้ามเอาออก! เพราะหมอพิมพ์ Gross ที่หน้า Report แล้วกด Save Bulk
     # Backend จะได้เอา Dict นี้ไปวนลูปอัปเดตตาราง specimen ได้
+    # Only the texts edited on that page: an unedited one sent back would undo
+    # what the gross room has written since the page was opened.
     gross_descriptions: Dict[int, str]  # { specimen_id: gross_text }
+    # The gross text of every specimen as the page loaded it. See
+    # assert_gross_unchanged. None (an older page) is not checked.
+    base_gross_descriptions: Optional[Dict[int, str]] = None
 
     # --- ส่วนที่ 3: ข้อมูลที่จะไป SurgicalDiagnosis ---
     case_diagnosis_text: Optional[str] = None  # สำหรับ CASE level

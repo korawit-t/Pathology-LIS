@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { App as AntdApp } from "antd";
 import MolecularCaseFormModal from "./MolecularCaseFormModal";
 import { MolecularCaseService } from "../../services/molecularCaseService";
@@ -127,5 +127,50 @@ describe("MolecularCaseFormModal", () => {
     expect(payload).toEqual(
       expect.objectContaining({ patient_id: 1, ap_test_id: 9 }),
     );
+  });
+
+  describe("one case after another in the same form", () => {
+    const getCase = MolecularCaseService.getById as ReturnType<typeof vi.fn>;
+    const caseOf = (id: number) => ({
+      id,
+      accession_no: `X26-0000${id}`,
+      status: "registered",
+      patient: { id, name: `Patient${id}`, ln: "Test" },
+      patient_id: id,
+      hn: `HN-${id}`,
+    });
+    const hn = () => screen.getByLabelText("HN") as HTMLInputElement;
+    const modal = (props: Partial<React.ComponentProps<typeof MolecularCaseFormModal>>) => (
+      <AntdApp>
+        <MolecularCaseFormModal open editingId={null} onCancel={vi.fn()} onSuccess={vi.fn()} {...props} />
+      </AntdApp>
+    );
+
+    it("ignores the first case when its answer comes after the second is opened", async () => {
+      let answer!: (v: unknown) => void;
+      const slow = new Promise((resolve) => { answer = resolve; });
+      getCase.mockImplementation((id: number) => (id === 7 ? slow : Promise.resolve(caseOf(id))));
+      const view = render(modal({ editingId: 7 }));
+      view.rerender(modal({ editingId: 8 }));
+      await waitFor(() => expect(hn().value).toBe("HN-8"));
+
+      await act(async () => answer(caseOf(7)));
+
+      expect(hn().value).toBe("HN-8");
+    });
+
+    it("closes when the case can't be loaded, with nothing of the last one left", async () => {
+      getCase.mockReset().mockResolvedValueOnce(caseOf(7));
+      const onCancel = vi.fn();
+      const view = render(modal({ editingId: 7, onCancel }));
+      await waitFor(() => expect(hn().value).toBe("HN-7"));
+
+      getCase.mockRejectedValueOnce(new Error("offline"));
+      view.rerender(modal({ editingId: 8, onCancel }));
+
+      await waitFor(() => expect(onCancel).toHaveBeenCalled());
+      expect(hn().value).toBe("");
+      expect(MolecularCaseService.update).not.toHaveBeenCalled();
+    });
   });
 });

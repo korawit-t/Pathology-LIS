@@ -1,4 +1,8 @@
-from app.crud.surgical_diagnosis import assert_draft_unchanged, bulk_save_draft_orchestrator
+from app.crud.surgical_diagnosis import (
+    assert_draft_unchanged,
+    assert_gross_unchanged,
+    bulk_save_draft_orchestrator,
+)
 from app.crud import outlab_consult_request as consult_crud
 from app.crud.surgical_report_builder import prepare_report_data, render_snapshot_images
 from app.crud.report_images import surgical_images_snapshot
@@ -351,6 +355,7 @@ def finalize_and_snapshot_orchestrator(
         )
 
         if not is_consult_dispatched:
+            assert_gross_unchanged(db, data, signing=True)
             report_draft_result = bulk_save_draft_orchestrator(db, data, current_user_id)
             db.flush()
             if isinstance(report_draft_result, dict):
@@ -359,6 +364,7 @@ def finalize_and_snapshot_orchestrator(
                 assert_draft_unchanged(
                     db, case_id, report_draft_result.get("latest_diagnosis_id")
                 )
+                assert_gross_unchanged(db, data, signing=True)
                 current_order_no = report_draft_result.get("order")
             else:
                 current_order_no = getattr(report_draft_result, "current_order_no", None)
