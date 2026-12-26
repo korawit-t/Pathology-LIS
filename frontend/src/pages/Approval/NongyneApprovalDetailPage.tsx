@@ -85,39 +85,12 @@ const NongyneApprovalDetailPage: React.FC<NongyneApprovalDetailPageProps> = ({
   const fetchData = async (id: number) => {
     setFetching(true);
     try {
-      let targetReportId = id;
-      let data: NongyneReport | null = null;
-
-      try {
-        const reports = await NongyneReportService.getReportsByCase(id) as unknown as NongyneReport[];
-        const pending = reports.find(
-          (r) => r.status === "pending" || r.status === "draft",
-        );
-        if (pending) {
-          targetReportId = pending.id;
-          data = pending;
-        } else if (reports.length > 0) {
-          targetReportId = reports[0].id;
-          data = reports[0];
-        } else {
-          data = await NongyneReportService.getReportById(id) as unknown as NongyneReport;
-          targetReportId = id;
-        }
-      } catch {
-        try {
-          data = await NongyneReportService.getReportById(id) as unknown as NongyneReport;
-          targetReportId = id;
-        } catch {
-          logger.error("Not a valid Case ID or Report ID");
-        }
-      }
-
-      if (data) {
-        setReport(data);
-        const blob = await NongyneReportService.getReportPdf(targetReportId);
-        const url = URL.createObjectURL(blob);
-        setPdfUrl(url);
-      }
+      // `id` is the report's, never the case's: the two number separately, so
+      // report 40 and case 40 are usually different patients.
+      const data = await NongyneReportService.getReportById(id) as unknown as NongyneReport;
+      setReport(data);
+      const blob = await NongyneReportService.getReportPdf(data.id);
+      setPdfUrl(URL.createObjectURL(blob));
     } catch (error) {
       logger.error("Load nongyne report or PDF failed:", error);
     } finally {

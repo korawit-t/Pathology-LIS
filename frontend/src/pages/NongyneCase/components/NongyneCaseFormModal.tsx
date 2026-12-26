@@ -21,6 +21,7 @@ import {
 } from "@ant-design/icons";
 import dayjs from "dayjs";
 import type { Dayjs } from "dayjs";
+import { useLatestCall } from "../../../hooks/useLatestCall";
 import { usePatientSearch } from "../../../hooks/usePatientSearch";
 import { useCaseFileUpload } from "../../../hooks/useCaseFileUpload";
 import { useCaseLifecycleActions } from "../../../hooks/useCaseLifecycleActions";
@@ -92,6 +93,7 @@ const NongyneCaseFormModal: React.FC<NongyneCaseFormModalProps> = ({
   const [saveAndNewData, setSaveAndNewData] =
     useState<NongyneCytologyCase | null>(null);
   const pendingResetRef = React.useRef(false);
+  const startLoad = useLatestCall();
   // clinical_history as loaded for edit, so an untouched save keeps its HTML
   const loadedClinicalHistoryRef = React.useRef<string | undefined>(undefined);
 
@@ -133,6 +135,7 @@ const NongyneCaseFormModal: React.FC<NongyneCaseFormModalProps> = ({
     setPatients,
     isSearching,
     debouncedSearchPatient,
+    handlePatientChange,
     handleSelectSpecificHN,
     handlePatientCreationSuccess,
   } = usePatientSearch<PatientRef>(form, hospitals);
@@ -168,23 +171,26 @@ const NongyneCaseFormModal: React.FC<NongyneCaseFormModalProps> = ({
       if (specimenTypes.length) setSpecimenTypes(specimenTypes);
     };
 
+    const isCurrent = startLoad();
+    setLoading(false);
     if (open) {
       fetchMasterData();
+      form.resetFields();
+      setFileList([]);
+      loadedClinicalHistoryRef.current = undefined;
       if (editingId) {
-        loadEditingData();
+        loadEditingData(isCurrent);
       } else {
-        form.resetFields();
-        setFileList([]);
-        loadedClinicalHistoryRef.current = undefined;
         form.setFieldsValue({ collect_at: dayjs() });
       }
     }
   }, [open, editingId]);
 
-  const loadEditingData = async () => {
+  const loadEditingData = async (isCurrent: () => boolean) => {
     setLoading(true);
     try {
       const data = await NongyneCytologyCaseService.getById(editingId!);
+      if (!isCurrent()) return;
 
       if (data.patient) setPatients([data.patient]);
       setFileList(toUploadFileList(data.request_files));
@@ -206,9 +212,11 @@ const NongyneCaseFormModal: React.FC<NongyneCaseFormModalProps> = ({
         registered_at: data.registered_at ? dayjs(data.registered_at) : null,
       });
     } catch (err) {
+      if (!isCurrent()) return;
       message.error("Failed to load case data");
+      onCancel();
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   };
 
@@ -375,6 +383,8 @@ const NongyneCaseFormModal: React.FC<NongyneCaseFormModalProps> = ({
                 onNewPatient={() => setIsPatientModalOpen(true)}
                 onHisSearch={() => setIsHisModalOpen(true)}
                 onSelectHN={handleSelectSpecificHN}
+                onPatientChange={handlePatientChange}
+                locked={!!editingId}
               />
             </Col>
             {editingId && (
@@ -569,6 +579,7 @@ const NongyneCaseFormModal: React.FC<NongyneCaseFormModalProps> = ({
                 setDepartments,
                 setPatients,
                 backfillExistingPatientTitle: true,
+                onlyPatientId: editingId ? form.getFieldValue("patient_id") : undefined,
               });
 
             form.setFieldsValue({

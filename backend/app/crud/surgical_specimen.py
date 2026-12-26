@@ -22,20 +22,53 @@ def get_specimen(db: Session, specimen_id: int):
     return db.query(SurgicalSpecimen).filter(SurgicalSpecimen.id == specimen_id).first()
 
 
+def _specimen_for_update(db: Session, specimen_id: int) -> SurgicalSpecimen | None:
+    """The specimen, read after its case is locked: whoever saves the case's
+    gross text (this page or the report page) takes turns."""
+    case_id = (
+        db.query(SurgicalSpecimen.case_id)
+        .filter(SurgicalSpecimen.id == specimen_id)
+        .scalar()
+    )
+    if case_id is None:
+        return None
+    lock_case(db, case_id)
+    return get_specimen(db, specimen_id)
+
+
+def _apply_update(db_obj: SurgicalSpecimen, obj_in: SurgicalSpecimenUpdate) -> None:
+    """Put the fields that were sent on the specimen. 412 when its gross text
+    is not the one the page had loaded.
+
+    A draft's text is not in the audit log, so text written over by a page
+    left open could not be brought back."""
+    update_data = obj_in.model_dump(exclude_unset=True)
+    base = update_data.pop("base_gross_description", None)
+    if base is not None and "gross_description" in update_data:
+        on_record = db_obj.gross_description or ""
+        # Already the text being sent: a retry, or both typed the same.
+        if on_record not in (base, update_data["gross_description"] or ""):
+            raise HTTPException(
+                status_code=412,
+                detail=(
+                    "Someone has saved newer gross text for this specimen since "
+                    "you opened it. Yours was not saved."
+                ),
+            )
+    for field, value in update_data.items():
+        setattr(db_obj, field, value)
+
+
 def update_specimen_gross(
     db: Session, specimen_id: int, obj_in: SurgicalSpecimenUpdate, current_user_id: int
 ):
     # 1. ดึง Object มาจาก DB
-    db_obj = (
-        db.query(SurgicalSpecimen).filter(SurgicalSpecimen.id == specimen_id).first()
-    )
+    db_obj = _specimen_for_update(db, specimen_id)
     if not db_obj:
         return None
 
     # 2. แกะข้อมูลจาก Schema และอัปเดต Audit Field
-    update_data = obj_in.model_dump(exclude_unset=True)
-    for field, value in update_data.items():
-        setattr(db_obj, field, value)
+    _apply_update(db_obj, obj_in)
 
     # 🚩 บันทึกว่าใครเป็นคนแก้ไขล่าสุด
     db_obj.updated_by_id = current_user_id
@@ -97,15 +130,11 @@ def update_specimen_gross_draft(
     db: Session, specimen_id: int, obj_in: SurgicalSpecimenUpdate, current_user_id: int
 ):
     """Save gross description as draft - does NOT change parent case status."""
-    db_obj = (
-        db.query(SurgicalSpecimen).filter(SurgicalSpecimen.id == specimen_id).first()
-    )
+    db_obj = _specimen_for_update(db, specimen_id)
     if not db_obj:
         return None
 
-    update_data = obj_in.model_dump(exclude_unset=True)
-    for field, value in update_data.items():
-        setattr(db_obj, field, value)
+    _apply_update(db_obj, obj_in)
 
     db_obj.updated_by_id = current_user_id
 
@@ -208,15 +237,11 @@ def delete_specimen(db: Session, specimen_id: int, current_user_id: int):
 def update_specimen(
     db: Session, specimen_id: int, obj_in: SurgicalSpecimenUpdate, current_user_id: int
 ):
-    db_obj = (
-        db.query(SurgicalSpecimen).filter(SurgicalSpecimen.id == specimen_id).first()
-    )
+    db_obj = _specimen_for_update(db, specimen_id)
     if not db_obj:
         return None
 
-    update_data = obj_in.model_dump(exclude_unset=True)
-    for field, value in update_data.items():
-        setattr(db_obj, field, value)
+    _apply_update(db_obj, obj_in)
 
     # 🚩 บันทึก Audit Field
     db_obj.updated_by_id = current_user_id

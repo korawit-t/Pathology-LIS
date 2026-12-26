@@ -112,6 +112,33 @@ describe("useCaseFileUpload", () => {
     });
   });
 
+  describe("an upload that ends after another case was opened", () => {
+    it("is not listed under that case", async () => {
+      let finish!: (v: unknown) => void;
+      vi.mocked(fakeService.uploadRequestFile).mockReturnValue(
+        new Promise((resolve) => { finish = resolve; }) as never,
+      );
+      const { result, rerender } = renderHook(
+        ({ caseId }) => useCaseFileUpload(fakeService, caseId),
+        { wrapper, initialProps: { caseId: 7 } },
+      );
+      const file = new File(["x"], "patient-a.pdf", { type: "application/pdf" });
+      act(() => {
+        (result.current.uploadProps.customRequest as (o: unknown) => void)({
+          file, onSuccess: vi.fn(), onError: vi.fn(),
+        });
+      });
+      await act(async () => {
+        await vi.waitFor(() => expect(fakeService.uploadRequestFile).toHaveBeenCalledWith(7, file));
+      });
+
+      rerender({ caseId: 8 });
+      await act(async () => finish({ message: "ok", file_id: 1 }));
+
+      expect(result.current.fileList).toEqual([]);
+    });
+  });
+
   describe("handleConfirmDeleteFile", () => {
     it("removes a pending file locally without calling the service", () => {
       const { result } = renderHook(() => useCaseFileUpload(fakeService, null), { wrapper });

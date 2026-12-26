@@ -22,6 +22,7 @@ import dayjs from "dayjs";
 import type { Dayjs } from "dayjs";
 import { usePatientSearch } from "../../../../hooks/usePatientSearch";
 import { useCaseFileUpload } from "../../../../hooks/useCaseFileUpload";
+import { useLatestCall } from "../../../../hooks/useLatestCall";
 import { useCaseLifecycleActions } from "../../../../hooks/useCaseLifecycleActions";
 import { loadMasterData } from "../../../../utils/caseMasterData";
 import { importHisPatient } from "../../../../utils/hisPatientImport";
@@ -73,6 +74,7 @@ const SurgicalCaseFormModal: React.FC<SurgicalCaseFormModalProps> = ({
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const pendingResetRef = React.useRef(false);
+  const startLoad = useLatestCall();
 
   // Master Data States
   const [titles, setTitles] = useState<Title[]>([]);
@@ -85,6 +87,7 @@ const SurgicalCaseFormModal: React.FC<SurgicalCaseFormModalProps> = ({
     setPatients,
     isSearching,
     debouncedSearchPatient,
+    handlePatientChange,
     handleSelectSpecificHN,
     handlePatientCreationSuccess,
   } = usePatientSearch(form, hospitals);
@@ -143,13 +146,18 @@ const SurgicalCaseFormModal: React.FC<SurgicalCaseFormModalProps> = ({
       setTitles(titles);
     };
 
+    const isCurrent = startLoad();
+    setLoading(false);
     if (open) {
       fetchMasterData();
+      // The modal stays mounted, so everything of the case before goes first:
+      // its request files would be uploaded to the next one registered.
+      form.resetFields();
+      setCaseData(null);
+      setFileList([]);
       if (editingId) {
-        loadEditingData();
+        loadEditingData(isCurrent);
       } else {
-        form.resetFields();
-        setCaseData(null);
         form.setFieldsValue({
           is_express: false,
           is_frozen_section: false,
@@ -166,10 +174,11 @@ const SurgicalCaseFormModal: React.FC<SurgicalCaseFormModalProps> = ({
   }, [open, editingId]);
 
   // 2. Load ข้อมูลกรณีแก้ไข
-  const loadEditingData = async () => {
+  const loadEditingData = async (isCurrent: () => boolean) => {
     setLoading(true);
     try {
       const data = await SurgicalCaseService.getCaseById(editingId!);
+      if (!isCurrent()) return;
       setCaseData(data);
 
       if (data.patient) setPatients([data.patient as Patient]);
@@ -191,9 +200,11 @@ const SurgicalCaseFormModal: React.FC<SurgicalCaseFormModalProps> = ({
         registered_at: data.registered_at ? dayjs(data.registered_at) : null,
       });
     } catch (err) {
+      if (!isCurrent()) return;
       message.error("Failed to load case data");
+      onCancel();
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   };
 
@@ -212,6 +223,7 @@ const SurgicalCaseFormModal: React.FC<SurgicalCaseFormModalProps> = ({
           setDepartments,
           setPatients,
           backfillExistingPatientTitle: true,
+          onlyPatientId: editingId ? form.getFieldValue("patient_id") : undefined,
         });
 
       // Auto-fill form fields
@@ -412,6 +424,8 @@ const SurgicalCaseFormModal: React.FC<SurgicalCaseFormModalProps> = ({
                 onNewPatient={() => setIsPatientModalOpen(true)}
                 onHisSearch={() => setIsHisModalOpen(true)}
                 onSelectHN={handleSelectSpecificHN}
+                onPatientChange={handlePatientChange}
+                locked={!!editingId}
               />
             </Col>
             {editingId && (

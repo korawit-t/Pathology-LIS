@@ -1,10 +1,12 @@
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Form } from "antd";
 import PatientSearchField from "./PatientSearchField";
+import type { PatientSearchFieldProps } from "./PatientSearchField";
 import HisService from "../../services/hisService";
 import type { HisInfo } from "../../services/hisService";
 import { resetHisInfoCache } from "../../hooks/useHisInfo";
+import type { Patient } from "../../types/patient";
 
 vi.mock("../../services/hisService", () => ({ default: { getInfo: vi.fn() } }));
 
@@ -20,9 +22,12 @@ const hisInfo = (overrides: Partial<HisInfo> = {}): HisInfo => ({
   ...overrides,
 });
 
-const renderField = () =>
+const renderField = (
+  props: Partial<PatientSearchFieldProps> = {},
+  initialValues: Record<string, unknown> = {},
+) =>
   render(
-    <Form>
+    <Form initialValues={initialValues}>
       <PatientSearchField
         patients={[]}
         titles={[]}
@@ -32,6 +37,8 @@ const renderField = () =>
         onNewPatient={() => {}}
         onHisSearch={() => {}}
         onSelectHN={() => {}}
+        onPatientChange={() => {}}
+        {...props}
       />
     </Form>,
   );
@@ -121,5 +128,45 @@ describe("PatientSearchField HIS button", () => {
     renderField();
     // Synchronous: no waitFor — the first render must already say SSB.
     expect(hisButton()).toHaveTextContent("SSB");
+  });
+});
+
+describe("PatientSearchField patient change", () => {
+  const patients = [
+    { id: 1, name: "Somchai", ln: "Deejai" },
+    { id: 2, name: "Malee", ln: "Somsri" },
+  ] as Patient[];
+  const select = () => screen.getByRole("combobox");
+
+  beforeEach(() => {
+    mockGetInfo.mockResolvedValue(hisInfo());
+  });
+
+  it("says which patient was replaced", async () => {
+    const onPatientChange = vi.fn();
+    renderField({ patients, onPatientChange }, { patient_id: 1 });
+
+    fireEvent.mouseDown(select());
+    fireEvent.click(await screen.findByText("Malee Somsri"));
+
+    expect(onPatientChange).toHaveBeenCalledExactlyOnceWith(1, 2);
+  });
+
+  it("has no earlier patient on the first pick", async () => {
+    const onPatientChange = vi.fn();
+    renderField({ patients, onPatientChange });
+
+    fireEvent.mouseDown(select());
+    fireEvent.click(await screen.findByText("Malee Somsri"));
+
+    expect(onPatientChange).toHaveBeenCalledExactlyOnceWith(undefined, 2);
+  });
+
+  it("can't be changed on a registered case, and says what to do instead", async () => {
+    const { container } = renderField({ patients, locked: true }, { patient_id: 1 });
+
+    expect(select()).toBeDisabled();
+    expect(container.querySelector(".anticon-user-add")).not.toBeInTheDocument();
+    expect(screen.getByText(/cancel this case and register it again/)).toBeInTheDocument();
   });
 });

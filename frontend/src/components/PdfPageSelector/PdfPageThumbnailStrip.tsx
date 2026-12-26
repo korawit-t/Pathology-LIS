@@ -1,5 +1,5 @@
 import React from "react";
-import { Button, Checkbox, Space, Spin, Typography } from "antd";
+import { Alert, Button, Checkbox, Space, Spin, Typography } from "antd";
 import { BorderOutlined, CheckSquareOutlined } from "@ant-design/icons";
 
 const { Text } = Typography;
@@ -14,6 +14,8 @@ export interface PdfPageThumbnailStripProps {
   onTogglePage: (pageNo: number) => void;
   onSelectAll: () => void;
   onClearAll: () => void;
+  /** From usePdfPageSelector: the ticked pages can't be taken out of the file. */
+  extractFailed: boolean;
   maxHeight?: number;
 }
 
@@ -30,6 +32,7 @@ const PdfPageThumbnailStrip: React.FC<PdfPageThumbnailStripProps> = ({
   onTogglePage,
   onSelectAll,
   onClearAll,
+  extractFailed,
   maxHeight = 380,
 }) => (
   <div>
@@ -59,6 +62,15 @@ const PdfPageThumbnailStrip: React.FC<PdfPageThumbnailStripProps> = ({
         </span>
       </Text>
     </div>
+    {extractFailed && (
+      <Alert
+        type="error"
+        showIcon
+        style={{ marginBottom: 8 }}
+        message="Can't take single pages out of this PDF"
+        description="It is locked against editing or damaged. Print it to a new PDF and drop that file here, or Select All to upload every page."
+      />
+    )}
     {loadingThumbnails ? (
       <div style={{ textAlign: "center", padding: 24 }}>
         <Spin tip="Rendering pages...">

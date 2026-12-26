@@ -32,6 +32,11 @@ class SurgicalSpecimenUpdate(BaseModel):
     additional_sections_ordered_by_id: Optional[int] = None
     additional_sections_ordered_at: Optional[datetime] = None
 
+    # The gross text the page had loaded when it was edited, "" for none. Not
+    # stored: another text on record means someone has saved since, and the
+    # save is refused. Left out (an older page), it is not checked.
+    base_gross_description: Optional[str] = None
+
 
 # 🚩 สร้าง Schema เล็กๆ ไว้ที่นี่เลย เพื่อตัดวงจร Circular Import
 class BlockInSpecimen(BaseModel):

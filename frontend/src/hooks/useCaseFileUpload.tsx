@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { UploadFile, UploadProps } from "antd";
 import { Modal, Upload, message } from "antd";
 import { DownloadOutlined, ExclamationCircleOutlined } from "@ant-design/icons";
@@ -27,6 +27,11 @@ export interface CaseFileService {
 export function useCaseFileUpload(service: CaseFileService, editingId: number | null) {
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [isUploading, setIsUploading] = useState(false);
+  // The case on screen now, for an upload that finishes after another is opened
+  const openCaseIdRef = useRef(editingId);
+  useEffect(() => {
+    openCaseIdRef.current = editingId;
+  }, [editingId]);
 
   const handleUploadRequest = async (options: {
     file: File;
@@ -48,7 +53,7 @@ export function useCaseFileUpload(service: CaseFileService, editingId: number | 
         status: "done",
         type: file.type,
       };
-      setFileList((prev) => [...prev, newFile]);
+      if (openCaseIdRef.current === editingId) setFileList((prev) => [...prev, newFile]);
       onSuccess("ok");
       message.success(`${file.name} uploaded successfully`);
     } catch (err) {

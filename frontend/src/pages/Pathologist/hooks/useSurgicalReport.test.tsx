@@ -250,9 +250,7 @@ describe("useSurgicalReport — a newer version saved by someone else", () => {
 
     await act(async () => expect(await save()).toBe("saved"));
     expect(Object.keys(bulkSave.mock.calls[0][0].diagnoses)).toEqual([String(SPEC_A), String(SPEC_B)]);
-    expect(Object.keys(bulkSave.mock.calls[0][0].gross_descriptions)).toEqual([
-      String(SPEC_A), String(SPEC_B),
-    ]);
+    expect(bulkSave.mock.calls[0][0].gross_descriptions).toEqual({});
   });
 
   it("keeps the text and stays unsaved on Keep Editing", async () => {
@@ -283,6 +281,80 @@ describe("useSurgicalReport — a newer version saved by someone else", () => {
     expect(bulkSave.mock.calls[1][0]).toMatchObject({
       base_diagnosis_id: 9,
       diagnoses: { [SPEC_A]: { diagnosis: "<p>mine</p>" } },
+    });
+  });
+
+  describe("gross text", () => {
+    const withGross = (a: string, b: string) => {
+      const record = openCase();
+      record.specimens = record.specimens.map((s, i) => ({ ...s, gross_description: [a, b][i] }));
+      return record;
+    };
+    const gross = (specimenId: number) => hook.form.getFieldValue(["gross_descriptions", specimenId]);
+    const typeGross = (value: string) =>
+      act(() => hook.form.setFieldValue(["gross_descriptions", SPEC_A], value));
+
+    beforeEach(async () => {
+      getCase.mockResolvedValue(withGross("old A", "old B"));
+      await act(async () => {
+        await hook.refresh();
+      });
+      expect(gross(SPEC_A)).toBe("old A");
+    });
+
+    it("sends only the text edited here, with what the page had loaded", async () => {
+      typeGross("mine A");
+      await act(async () => expect(await save()).toBe("saved"));
+
+      expect(bulkSave.mock.calls[0][0]).toMatchObject({
+        gross_descriptions: { [SPEC_A]: "mine A" },
+        base_gross_descriptions: { [SPEC_A]: "old A", [SPEC_B]: "old B" },
+      });
+      expect(bulkSave.mock.calls[0][0].gross_descriptions).not.toHaveProperty(String(SPEC_B));
+    });
+
+    it("shows what the gross room wrote during a save, under the text typed meanwhile", async () => {
+      let finish!: (v: unknown) => void;
+      bulkSave.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+      const done = save();
+      typeGross("mine A");
+      getCase.mockResolvedValue(withGross("old A", "theirs B"));
+      await act(async () => {
+        finish({ latest_diagnosis_id: 8 });
+        expect(await done).toBe("saved");
+      });
+      expect(gross(SPEC_A)).toBe("mine A");
+      expect(gross(SPEC_B)).toBe("theirs B");
+
+      await act(async () => expect(await save()).toBe("saved"));
+      expect(bulkSave.mock.calls[1][0].gross_descriptions).toEqual({ [SPEC_A]: "mine A" });
+    });
+
+    it("replaces a newer text only when told to, and only the one edited here", async () => {
+      typeGross("mine A");
+      bulkSave.mockRejectedValueOnce(newerVersion);
+      getCase.mockResolvedValue(withGross("theirs A", "theirs B"));
+
+      const done = save();
+      await choose("Replace it with mine");
+
+      await act(async () => expect(await done).toBe("saved"));
+      expect(bulkSave.mock.calls[1][0]).toMatchObject({
+        base_gross_descriptions: { [SPEC_A]: "theirs A", [SPEC_B]: "theirs B" },
+      });
+      expect(bulkSave.mock.calls[1][0].gross_descriptions).toEqual({ [SPEC_A]: "mine A" });
+    });
+
+    it("names the text it shows at sign-out", async () => {
+      const finalize = SurgicalReportService.finalizeAndSnapshot as ReturnType<typeof vi.fn>;
+      finalize.mockResolvedValueOnce({});
+      await act(async () => {
+        await hook.handleCompleteWorkflow();
+      });
+      expect(finalize.mock.calls[0][1]).toMatchObject({
+        gross_descriptions: {},
+        base_gross_descriptions: { [SPEC_A]: "old A", [SPEC_B]: "old B" },
+      });
     });
   });
 

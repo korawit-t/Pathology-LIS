@@ -83,8 +83,23 @@ export const useSurgicalReport = (
 
   // Which version of the report the form holds (see base_diagnosis_id).
   const loadedVersion = useRef<number | undefined>(undefined);
+  // The gross texts the form was filled with, by specimen id. The gross room
+  // writes them too, so only the ones edited here are saved from this page.
+  const loadedGross = useRef<Record<string, string>>({});
   // Someone saved a newer one and the pathologist chose to keep editing.
   const [newerVersionExists, setNewerVersionExists] = useState(false);
+
+  // Show the gross text on record for every specimen not edited here.
+  const followGross = useCallback((specimens: SurgicalSpecimen[] | undefined) => {
+    specimens?.forEach((spec) => {
+      const path = ["gross_descriptions", spec.id];
+      const shown = form.getFieldValue(path) || "";
+      const onRecord = spec.gross_description || "";
+      if (shown !== (loadedGross.current[spec.id] ?? "")) return;
+      if (shown !== onRecord) form.setFieldValue(path, onRecord);
+      loadedGross.current[spec.id] = onRecord;
+    });
+  }, [form]);
 
   // Resolves false when the case couldn't be loaded. `discardEdits` leaves
   // nothing typed here behind: setFieldsValue merges, so a specimen the loaded
@@ -264,8 +279,13 @@ export const useSurgicalReport = (
         });
       }
 
-      if (typedSince?.()) form.setFieldValue("global_pathologists", currentSigners);
-      else form.setFieldsValue(masterValues);
+      if (typedSince?.()) {
+        form.setFieldValue("global_pathologists", currentSigners);
+        followGross(caseData.specimens);
+      } else {
+        form.setFieldsValue(masterValues);
+        loadedGross.current = { ...(masterValues.gross_descriptions as Record<string, string>) };
+      }
       if (discardEdits) {
         // Not resetFields(): it rebuilds these from the fields' numeric names
         // as arrays with a gap for every id below the first specimen's, and
@@ -284,7 +304,7 @@ export const useSurgicalReport = (
     } finally {
       setLoading(false);
     }
-  }, [caseId, form, user?.id]);
+  }, [caseId, form, user?.id, followGross]);
 
   useEffect(() => {
     fetchData();
@@ -422,16 +442,17 @@ export const useSurgicalReport = (
   const postDraft = async (mode: DiagnosisMode): Promise<SaveOutcome> => {
     for (;;) {
       try {
-        const saved = await SurgicalDiagnosisService.bulkSaveDraft(
-          prepareBulkSavePayload({
-            form,
-            surgicalCase,
-            diagnosisMode: mode,
-            user,
-            baseDiagnosisId: loadedVersion.current,
-          }),
-        );
+        const payload = prepareBulkSavePayload({
+          form,
+          surgicalCase,
+          diagnosisMode: mode,
+          user,
+          baseDiagnosisId: loadedVersion.current,
+          baseGross: { ...loadedGross.current },
+        });
+        const saved = await SurgicalDiagnosisService.bulkSaveDraft(payload);
         loadedVersion.current = saved?.latest_diagnosis_id ?? loadedVersion.current;
+        Object.assign(loadedGross.current, payload.gross_descriptions);
         setNewerVersionExists(false);
         return "saved";
       } catch (error: any) {
@@ -440,9 +461,16 @@ export const useSurgicalReport = (
         const choice = await askAboutNewerVersion({ canOverwrite: true });
         if (choice === "load" && (await fetchData({ discardEdits: true }))) return "reloaded";
         if (choice !== "overwrite") throw error;
-        loadedVersion.current = newestDiagnosisId(
-          await SurgicalDiagnosisService.getDiagnosesByCase(Number(caseId)),
-        );
+        const [diagnoses, caseNow] = await Promise.all([
+          SurgicalDiagnosisService.getDiagnosesByCase(Number(caseId)),
+          SurgicalCaseService.getCaseById(Number(caseId)),
+        ]);
+        loadedVersion.current = newestDiagnosisId(diagnoses);
+        followGross(caseNow.specimens);
+        // What is still different was edited here, and replaces theirs.
+        caseNow.specimens?.forEach((spec) => {
+          loadedGross.current[spec.id] = spec.gross_description || "";
+        });
       }
     }
   };
@@ -534,6 +562,7 @@ export const useSurgicalReport = (
         diagnosisMode,
         user, // 🚩 อย่าลืมส่ง user เข้าไปด้วย (ถ้าใน Interface ใหม่ต้องการใช้หา default pathologist)
         baseDiagnosisId: loadedVersion.current,
+        baseGross: { ...loadedGross.current },
         finalizeData,
       });
 

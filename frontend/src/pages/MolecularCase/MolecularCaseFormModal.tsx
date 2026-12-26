@@ -3,6 +3,7 @@ import { Modal, Form, Select, Input, DatePicker, Segmented, message, Spin, Row, 
 import debounce from "lodash/debounce";
 import dayjs from "dayjs";
 
+import { useLatestCall } from "../../hooks/useLatestCall";
 import { usePatientSearch } from "../../hooks/usePatientSearch";
 import { importHisPatient } from "../../utils/hisPatientImport";
 import { formatPatientName } from "../../utils/patientName";
@@ -43,6 +44,8 @@ const MolecularCaseFormModal: React.FC<MolecularCaseFormModalProps> = ({ open, e
   const [mode, setMode] = useState<"existing" | "standalone">("existing");
   const [submitting, setSubmitting] = useState(false);
   const [loadingEditData, setLoadingEditData] = useState(false);
+  const startLoad = useLatestCall();
+  const startCaseLoad = useLatestCall();
 
   // --- Lookups shared by both modes ---
   const [molecularTests, setMolecularTests] = useState<AnatomicalPathologyTest[]>([]);
@@ -64,6 +67,7 @@ const MolecularCaseFormModal: React.FC<MolecularCaseFormModalProps> = ({ open, e
     setPatients,
     isSearching: isPatientSearching,
     debouncedSearchPatient,
+    handlePatientChange,
     handleSelectSpecificHN,
     handlePatientCreationSuccess,
   } = usePatientSearch<MolecularCasePatientRef>(form, hospitals);
@@ -71,6 +75,10 @@ const MolecularCaseFormModal: React.FC<MolecularCaseFormModalProps> = ({ open, e
   const [isHisModalOpen, setIsHisModalOpen] = useState(false);
 
   useEffect(() => {
+    const isCurrent = startLoad();
+    startCaseLoad();
+    setLoadingEditData(false);
+    setLoadingCase(false);
     if (!open) return;
     form.resetFields();
     setSelectedCase(null);
@@ -97,16 +105,17 @@ const MolecularCaseFormModal: React.FC<MolecularCaseFormModalProps> = ({ open, e
 
     if (editingId) {
       setMode("standalone");
-      loadEditingData();
+      loadEditingData(isCurrent);
     } else {
       setMode("existing");
     }
   }, [open, editingId, form]);
 
-  const loadEditingData = async () => {
+  const loadEditingData = async (isCurrent: () => boolean) => {
     setLoadingEditData(true);
     try {
       const data = await MolecularCaseService.getById(editingId!);
+      if (!isCurrent()) return;
       if (data.patient) setPatients([data.patient]);
       form.setFieldsValue({
         accession_no: data.accession_no,
@@ -124,9 +133,11 @@ const MolecularCaseFormModal: React.FC<MolecularCaseFormModalProps> = ({ open, e
         assist_pathologist_id: data.assist_pathologist_id,
       });
     } catch {
+      if (!isCurrent()) return;
       message.error("Failed to load case data");
+      onCancel();
     } finally {
-      setLoadingEditData(false);
+      if (isCurrent()) setLoadingEditData(false);
     }
   };
 
@@ -151,16 +162,18 @@ const MolecularCaseFormModal: React.FC<MolecularCaseFormModalProps> = ({ open, e
   );
 
   const handleSelectCase = async (caseId: number) => {
+    const isCurrent = startCaseLoad();
     setLoadingCase(true);
+    // The blocks offered are the selected case's; none until its answer is here
+    setSelectedCase(null);
     form.setFieldsValue({ block_id: undefined });
     try {
       const full = await SurgicalCaseService.getCaseById(caseId);
-      setSelectedCase(full);
+      if (isCurrent()) setSelectedCase(full);
     } catch {
-      message.error("Failed to load case detail");
-      setSelectedCase(null);
+      if (isCurrent()) message.error("Failed to load case detail");
     } finally {
-      setLoadingCase(false);
+      if (isCurrent()) setLoadingCase(false);
     }
   };
 
@@ -221,9 +234,11 @@ const MolecularCaseFormModal: React.FC<MolecularCaseFormModalProps> = ({ open, e
           hospital_id: values.hospital_id,
           department_id: values.department_id,
           medical_scheme_id: values.medical_scheme_id,
-          hn: values.hn,
-          an: values.an,
-          vn: values.vn,
+          // null, not undefined: a key left out of the request keeps the
+          // number of the patient this case had before
+          hn: values.hn ?? null,
+          an: values.an ?? null,
+          vn: values.vn ?? null,
           clinical_diagnosis: values.clinical_diagnosis,
           clinician_name: values.clinician_name,
           collect_at: values.collect_at ? values.collect_at.toISOString() : null,
@@ -344,6 +359,7 @@ const MolecularCaseFormModal: React.FC<MolecularCaseFormModalProps> = ({ open, e
                     onNewPatient={() => setIsPatientModalOpen(true)}
                     onHisSearch={() => setIsHisModalOpen(true)}
                     onSelectHN={handleSelectSpecificHN}
+                    onPatientChange={handlePatientChange}
                   />
                 </Col>
                 {editingId && (

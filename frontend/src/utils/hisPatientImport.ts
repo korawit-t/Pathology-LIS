@@ -27,6 +27,9 @@ export interface HisPatientImportDeps<Extra extends { id: number } = never> {
    * record; Molecular doesn't attempt this today. Not a bug either way —
    * kept explicit per caller rather than picked one way. */
   backfillExistingPatientTitle: boolean;
+  /** Set while editing a registered case, whose patient can't change: the HIS
+   * record has to be about this one, or nothing is imported or created. */
+  onlyPatientId?: number;
 }
 
 export interface HisPatientImportResult {
@@ -131,6 +134,7 @@ export async function importHisPatient<Extra extends { id: number } = never>(
     setDepartments,
     setPatients,
     backfillExistingPatientTitle,
+    onlyPatientId,
   } = deps;
 
   // Map HOSxP gender code: 1=male, 2=female
@@ -145,6 +149,9 @@ export async function importHisPatient<Extra extends { id: number } = never>(
   const hisHospital = await findHisHospital(hospitals);
   const found = await findLisPatient(record, hisHospital);
   let patient = found.patient;
+  if (onlyPatientId != null && patient?.id !== onlyPatientId) {
+    throw new Error("this HIS record is not certain to be the patient of this case");
+  }
 
   const pnameClean = (record.pname || "").trim();
   let matchedTitle = pnameClean

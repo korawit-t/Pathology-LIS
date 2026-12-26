@@ -23,6 +23,9 @@ export interface UsePdfPageSelectorResult {
   togglePage: (pageNo: number) => void;
   selectAll: () => void;
   clearAll: () => void;
+  /** The ticked pages could not be taken out of this PDF (locked against
+   * editing, or damaged), so nothing is ready to upload. */
+  extractFailed: boolean;
 }
 
 /**
@@ -31,9 +34,11 @@ export interface UsePdfPageSelectorResult {
  * so leaving everything checked reproduces "upload the whole file") plus an
  * on-demand higher-res preview per page. Calls `onReady` with whatever File
  * should actually be uploaded (the original file, a page-subset PDF built
- * client-side, or null once every page is deselected). Presentation is left
- * to the caller — see PdfPageThumbnailStrip / PdfPagePreviewPane for the
- * pieces this pairs with.
+ * client-side, or null while no file matches the ticked pages: none is ticked,
+ * the subset is still being built, or it can't be built). An unticked page may
+ * be another patient's result, so the whole file is never a stand-in for a
+ * subset. Presentation is left to the caller — see PdfPageThumbnailStrip /
+ * PdfPagePreviewPane for the pieces this pairs with.
  */
 export function usePdfPageSelector(
   file: File | null,
@@ -46,7 +51,10 @@ export function usePdfPageSelector(
   const [previewPageNo, setPreviewPageNo] = useState<number | null>(null);
   const [previewCache, setPreviewCache] = useState<Record<number, string>>({});
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [extractFailed, setExtractFailed] = useState(false);
   const requestIdRef = useRef(0);
+  // One per tick, so a slow subset can't replace the one ticked after it.
+  const selectionIdRef = useRef(0);
   const docRef = useRef<LoadedPdf | null>(null);
 
   const ensurePreview = (pageNo: number) => {
@@ -69,6 +77,7 @@ export function usePdfPageSelector(
   // Inspect + (if multi-page) render thumbnails whenever a new file is dropped.
   useEffect(() => {
     const requestId = ++requestIdRef.current;
+    selectionIdRef.current++;
     docRef.current?.destroy();
     docRef.current = null;
     setPageCount(null);
@@ -76,11 +85,12 @@ export function usePdfPageSelector(
     setThumbnails([]);
     setPreviewPageNo(null);
     setPreviewCache({});
+    setExtractFailed(false);
 
-    if (!file) {
-      onReady(null);
-      return;
-    }
+    // Also while the new file is being read: the one handed over last is
+    // another file.
+    onReady(null);
+    if (!file) return;
 
     setLoadingThumbnails(true);
     loadPdfDocument(file)
@@ -122,23 +132,27 @@ export function usePdfPageSelector(
 
   const applySelection = (pages: number[]) => {
     setSelectedPages(pages);
+    setExtractFailed(false);
     if (!file || !pageCount) return;
+    const selectionId = ++selectionIdRef.current;
     if (pages.length === pageCount) {
       onReady(file);
-    } else if (pages.length === 0) {
-      onReady(null);
-    } else {
-      const requestId = requestIdRef.current;
-      extractPdfPages(file, pages)
-        .then((sliced) => {
-          if (requestIdRef.current !== requestId) return;
-          onReady(sliced);
-        })
-        .catch((err) => {
-          logger.error("Failed to extract selected PDF pages:", err);
-          onReady(file);
-        });
+      return;
     }
+    // Nothing to upload until the subset exists: the last file handed over
+    // still has the page that was just unticked.
+    onReady(null);
+    if (pages.length === 0) return;
+    extractPdfPages(file, pages)
+      .then((sliced) => {
+        if (selectionIdRef.current !== selectionId) return;
+        onReady(sliced);
+      })
+      .catch((err) => {
+        logger.error("Failed to extract selected PDF pages:", err);
+        if (selectionIdRef.current !== selectionId) return;
+        setExtractFailed(true);
+      });
   };
 
   const togglePage = (pageNo: number) => {
@@ -162,5 +176,6 @@ export function usePdfPageSelector(
       if (pageCount) applySelection(Array.from({ length: pageCount }, (_, i) => i + 1));
     },
     clearAll: () => applySelection([]),
+    extractFailed,
   };
 }

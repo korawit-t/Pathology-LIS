@@ -20,6 +20,7 @@ import {
   BarcodeOutlined,
 } from "@ant-design/icons";
 import JSZip from "jszip";
+import { useLatestCall } from "../../hooks/useLatestCall";
 import SurgicalReportService from "../../services/surgicalReportService";
 import GyneReportService from "../../services/gyneReportService";
 import NongyneReportService from "../../services/nongyneReportService";
@@ -79,6 +80,7 @@ const PrintReportQueue: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [previewFilename, setPreviewFilename] = useState<string | undefined>(undefined);
+  const startPreview = useLatestCall();
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [bulkDownloading, setBulkDownloading] = useState(false);
@@ -213,19 +215,21 @@ const PrintReportQueue: React.FC = () => {
 
   const handleViewPDF = async (item: PrintQueueItem) => {
     const key = rowKey(item);
+    const isCurrent = startPreview();
     try {
       setPreviewLoadingId(key);
-      setPreviewFilename(`${item.patient_hn}.pdf`);
       const blob = await getPdfBlob(item);
+      if (!isCurrent()) return;
+      setPreviewFilename(`${item.patient_hn}.pdf`);
       const url = URL.createObjectURL(blob);
       if (pdfUrl) URL.revokeObjectURL(pdfUrl);
       setPdfUrl(url);
       setIsModalOpen(true);
     } catch (error) {
       logger.error("View PDF Error:", error);
-      message.error("ไม่สามารถโหลดรายงานได้");
+      if (isCurrent()) message.error("ไม่สามารถโหลดรายงานได้");
     } finally {
-      setPreviewLoadingId(null);
+      if (isCurrent()) setPreviewLoadingId(null);
     }
   };
 

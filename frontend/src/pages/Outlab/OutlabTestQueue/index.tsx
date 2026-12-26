@@ -135,6 +135,7 @@ const UploadResultModal: React.FC<UploadModalProps> = ({ open, caseData, onClose
                 onTogglePage={pdfPage.togglePage}
                 onSelectAll={pdfPage.selectAll}
                 onClearAll={pdfPage.clearAll}
+                extractFailed={pdfPage.extractFailed}
                 maxHeight={340}
               />
             </div>

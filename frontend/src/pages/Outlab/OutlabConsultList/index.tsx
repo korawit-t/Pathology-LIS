@@ -1229,6 +1229,7 @@ const CaseTrackingTab: React.FC<{
                   onTogglePage={pdfPage.togglePage}
                   onSelectAll={pdfPage.selectAll}
                   onClearAll={pdfPage.clearAll}
+                  extractFailed={pdfPage.extractFailed}
                   maxHeight={340}
                 />
               </div>

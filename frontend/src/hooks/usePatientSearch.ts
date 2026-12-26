@@ -8,10 +8,13 @@ import type { Patient } from "../types/patient";
 import type { Hospital } from "../types/hospital";
 import logger from "../utils/logger";
 
+/** Numbers a hospital gives one patient, or one visit of theirs. */
+const PATIENT_NUMBER_FIELDS = ["hn", "vn", "an", "lab_number"];
+
 /**
  * Shared patient-search slice of the case-registration form modals
  * (Surgical/Gyne/Nongyne/Molecular): the `patients` list used to populate
- * PatientSearchField, plus the three handlers that mutate it identically
+ * PatientSearchField, plus the handlers that pick a patient identically
  * across all four modals. `Extra` lets a caller widen the list to include
  * a lighter patient-ref type returned by `loadEditingData` (e.g. Nongyne's
  * `PatientRef`, Molecular's `MolecularCasePatientRef`) without this hook
@@ -45,6 +48,23 @@ export function usePatientSearch<Extra = never>(
     [],
   );
 
+  /** The number fields to empty when `nextPatientId` replaces another patient:
+   * they are that patient's, and the server can't tell. Nothing to empty when
+   * no patient was picked yet, so numbers typed first are kept. */
+  const numbersToClear = (previousPatientId: number | undefined, nextPatientId: number) => {
+    if (previousPatientId == null || previousPatientId === nextPatientId) return {};
+    if (PATIENT_NUMBER_FIELDS.some((field) => form.getFieldValue(field))) {
+      message.info("HN, VN, AN and lab number were cleared: they belonged to the previous patient");
+    }
+    return Object.fromEntries(PATIENT_NUMBER_FIELDS.map((field) => [field, undefined]));
+  };
+
+  /** A patient picked by name in PatientSearchField. */
+  const handlePatientChange = (previousPatientId: number | undefined, nextPatientId: number) => {
+    const cleared = numbersToClear(previousPatientId, nextPatientId);
+    if (Object.keys(cleared).length > 0) form.setFieldsValue(cleared);
+  };
+
   const handleSelectSpecificHN = (
     e: MouseEvent,
     hnItem: string,
@@ -55,6 +75,7 @@ export function usePatientSearch<Extra = never>(
       const [hName, hNumber] = hnItem.split(": ");
       const targetHospital = hospitals.find((h) => h.name === hName);
       form.setFieldsValue({
+        ...numbersToClear(form.getFieldValue("patient_id"), patientId),
         patient_id: patientId,
         hn: hNumber,
         hospital_id: targetHospital?.id,
@@ -65,9 +86,11 @@ export function usePatientSearch<Extra = never>(
 
   const handlePatientCreationSuccess = (newPatient: Patient) => {
     setPatients((prev) => [newPatient, ...prev]);
+    const cleared = numbersToClear(form.getFieldValue("patient_id"), newPatient.id);
     form.setFieldsValue({
+      ...cleared,
       patient_id: newPatient.id,
-      hn: newPatient.hn || form.getFieldValue("hn"),
+      hn: newPatient.hn || ("hn" in cleared ? undefined : form.getFieldValue("hn")),
     });
     message.success(
       `Patient ${newPatient.name}${newPatient.ln ? " " + newPatient.ln : ""} selected`,
@@ -79,6 +102,7 @@ export function usePatientSearch<Extra = never>(
     setPatients,
     isSearching,
     debouncedSearchPatient,
+    handlePatientChange,
     handleSelectSpecificHN,
     handlePatientCreationSuccess,
   };

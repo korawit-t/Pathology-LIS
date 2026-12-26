@@ -317,6 +317,34 @@ def assert_draft_unchanged(db: Session, case_id: int, newest_seen: int | None) -
         )
 
 
+def assert_gross_unchanged(db: Session, data: BulkSaveDraft, *, signing: bool = False) -> None:
+    """412 when gross text has been saved since the page loaded it.
+
+    A draft is asked about the texts it replaces. A sign-out is asked about
+    every specimen: they are all printed on the report, so the person signing
+    has to have seen what is on record."""
+    base = data.base_gross_descriptions
+    if base is None:
+        return
+    _lock_case(db, data.case_id)
+    for specimen_id, on_record in db.query(
+        SurgicalSpecimen.id, SurgicalSpecimen.gross_description
+    ).filter(SurgicalSpecimen.case_id == data.case_id):
+        sent = data.gross_descriptions.get(specimen_id)
+        if sent is None and not signing:
+            continue
+        # The text being sent may be on record already: a retry after a sign-out
+        # that failed past its save.
+        if (on_record or "") not in (base.get(specimen_id, ""), sent):
+            raise HTTPException(
+                status_code=412,
+                detail=(
+                    "Someone has saved newer gross text for this case since you "
+                    "opened it. Load it before going on."
+                ),
+            )
+
+
 def _result_text(db: Session, case_id: int, order: int) -> dict:
     """What a signature on round ``order`` is given to: the words of each
     diagnosis and microscopic description in it."""
@@ -378,6 +406,7 @@ def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_
 
         _assert_no_report_awaiting_approval(db, data.case_id)
         assert_draft_unchanged(db, data.case_id, data.base_diagnosis_id)
+        assert_gross_unchanged(db, data)
 
         surgical_case.diagnosis_mode = data.diagnosis_mode
         surgical_case.clinical_diagnosis = data.clinical_diagnosis

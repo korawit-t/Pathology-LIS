@@ -32,6 +32,11 @@ export interface PatientSearchFieldProps {
   onNewPatient: () => void;
   onHisSearch: () => void;
   onSelectHN: (e: React.MouseEvent, hnItem: string, patientId: number) => void;
+  /** Another patient was picked by name. Picking an HN tag calls onSelectHN. */
+  onPatientChange: (previousPatientId: number | undefined, nextPatientId: number) => void;
+  /** Editing a registered case, whose patient the server never changes: a new
+   * pick here would save that person's HN onto this case's patient. */
+  locked?: boolean;
 }
 
 const PatientSearchField: React.FC<PatientSearchFieldProps> = ({
@@ -43,8 +48,10 @@ const PatientSearchField: React.FC<PatientSearchFieldProps> = ({
   onNewPatient,
   onHisSearch,
   onSelectHN,
+  onPatientChange,
+  locked = false,
 }) => {
-  const patientId = Form.useWatch("patient_id");
+  const patientId: number | undefined = Form.useWatch("patient_id");
   const selectedPatient = patients.find((p) => p.id === patientId);
   const { hisInfo } = useHisInfo();
   // Shown while the lookup is still pending so the common (connected) case
@@ -53,7 +60,15 @@ const PatientSearchField: React.FC<PatientSearchFieldProps> = ({
   const hisName = hisInfo?.display_name ?? "HIS";
 
   return (
-    <Form.Item label="Search Patient (Name / HN / CID)" required>
+    <Form.Item
+      label="Search Patient (Name / HN / CID)"
+      required
+      extra={
+        locked
+          ? "The patient can't be changed after registration. For a wrong patient, cancel this case and register it again."
+          : undefined
+      }
+    >
       <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
         <Space.Compact style={{ width: "100%" }}>
           <Form.Item
@@ -66,6 +81,9 @@ const PatientSearchField: React.FC<PatientSearchFieldProps> = ({
               placeholder="Search patient..."
               filterOption={false}
               onSearch={onSearch}
+              disabled={locked}
+              // Runs after the form has the new value; patientId is the one before
+              onChange={(next: number) => onPatientChange(patientId, next)}
               notFoundContent={isSearching ? <Spin size="small" /> : "No results found"}
               options={patients.map((p) => {
                 const resolvedTitle =
@@ -103,9 +121,11 @@ const PatientSearchField: React.FC<PatientSearchFieldProps> = ({
               )}
             />
           </Form.Item>
-          <Tooltip title="Add New Patient">
-            <Button icon={<UserAddOutlined />} onClick={onNewPatient} />
-          </Tooltip>
+          {!locked && (
+            <Tooltip title="Add New Patient">
+              <Button icon={<UserAddOutlined />} onClick={onNewPatient} />
+            </Tooltip>
+          )}
           {/* Labelled with the HIS this site is actually connected to
               (HOSxP, SSB, …) so staff know where the data comes from.
               Hidden where the HIS can't search patients — no HIS at all, or

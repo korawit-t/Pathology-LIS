@@ -7,8 +7,8 @@ export interface PdfPageSelectorProps {
   file: File | null;
   /** Fires with the file to actually upload — the original file unchanged
    * (single-page PDF, unparsable PDF, or every page still selected), a
-   * page-subset PDF built client-side, or null when the user has deselected
-   * every page. */
+   * page-subset PDF built client-side, or null when there is no file for the
+   * ticked pages (none ticked, or they can't be taken out of the PDF). */
   onReady: (finalFile: File | null) => void;
 }
 
@@ -38,6 +38,7 @@ const PdfPageSelector: React.FC<PdfPageSelectorProps> = ({ file, onReady }) => {
           onTogglePage={state.togglePage}
           onSelectAll={state.selectAll}
           onClearAll={state.clearAll}
+          extractFailed={state.extractFailed}
         />
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
