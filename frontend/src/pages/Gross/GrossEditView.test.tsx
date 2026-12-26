@@ -83,8 +83,12 @@ const makeCase = (): SurgicalCase =>
 
 const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
 const type = (label: string, value: string) => fireEvent.change(field(label), { target: { value } });
+// By text, not getByRole: that asks jsdom for the computed style of every
+// button and its parents, which on this page now and then takes 5 s for one
+// lookup (18 s on CI) instead of 40 ms.
+const buttonOf = (text: HTMLElement) => text.closest("button")!;
 const press = async (name: RegExp | string) => {
-  const button = await screen.findByRole("button", { name });
+  const button = buttonOf(await screen.findByText(name));
   await waitFor(() => expect(button).not.toHaveClass("ant-btn-loading"));
   await act(async () => { fireEvent.click(button); });
 };
@@ -142,7 +146,7 @@ describe("GrossEditView saving", () => {
     specimenOf(B).gross_description = "theirs";
     server.clinical_diagnosis = "breast mass, left";
 
-    await press(/Save Draft/);
+    await press("Save Draft");
 
     await waitFor(() => expect(unsaved()).not.toBeInTheDocument());
     expect(saveDraft.mock.calls).toEqual([
@@ -159,7 +163,7 @@ describe("GrossEditView saving", () => {
     await open();
     type("clinical", "right breast mass");
 
-    await press(/Save Draft/);
+    await press("Save Draft");
 
     await waitFor(() => expect(updateCase).toHaveBeenCalled());
     expect(caseSent()).toEqual({
@@ -181,17 +185,17 @@ describe("GrossEditView saving", () => {
       return store(...args);
     });
 
-    await press(/Save Draft/);
+    await press("Save Draft");
     await waitFor(() => expect(saveDraft).toHaveBeenCalled());
     type("gross 1", "first and second");
     await act(async () => finish());
 
     await waitFor(() => expect(updateCase).toHaveBeenCalled());
-    await waitFor(() => expect(screen.getByRole("button", { name: /Save Draft/ })).not.toHaveClass("ant-btn-loading"));
+    await waitFor(() => expect(buttonOf(screen.getByText("Save Draft"))).not.toHaveClass("ant-btn-loading"));
     expect(field("gross 1").value).toBe("first and second");
     expect(unsaved()).toBeInTheDocument();
 
-    await press(/Save Draft/);
+    await press("Save Draft");
     await waitFor(() => expect(specimenOf(A).gross_description).toBe("first and second"));
   });
 
@@ -217,7 +221,7 @@ describe("GrossEditView when a colleague saved the same specimen", () => {
     type("gross 1", "mine");
     colleagueSaves(saveDraft);
 
-    await press(/Save Draft/);
+    await press("Save Draft");
     expect(await screen.findByText("theirs")).toBeInTheDocument();
     expect(screen.getByText(/Dr\. Colleague saved it/)).toBeInTheDocument();
     expect(specimenOf(A).gross_description).toBe("theirs");
@@ -232,7 +236,7 @@ describe("GrossEditView when a colleague saved the same specimen", () => {
     type("gross 1", "mine");
     colleagueSaves(saveDraft);
 
-    await press(/Save Draft/);
+    await press("Save Draft");
     await press("Use the saved text");
 
     await waitFor(() => expect(field("gross 1").value).toBe("theirs"));
@@ -246,7 +250,7 @@ describe("GrossEditView when a colleague saved the same specimen", () => {
     type("gross 2", "mine too");
     colleagueSaves(saveDraft);
 
-    await press(/Save Draft/);
+    await press("Save Draft");
     await press("Keep Editing");
 
     await waitFor(() => expect(specimenOf(B).gross_description).toBe("mine too"));
@@ -256,8 +260,8 @@ describe("GrossEditView when a colleague saved the same specimen", () => {
     expect(unsaved()).toBeInTheDocument();
 
     // Still asked on the next save, not written over.
-    await press(/Save Draft/);
-    expect(await screen.findByRole("button", { name: "Replace it with mine" })).toBeInTheDocument();
+    await press("Save Draft");
+    expect(await screen.findByText("Replace it with mine")).toBeInTheDocument();
     expect(specimenOf(A).gross_description).toBe("theirs");
   });
 
@@ -268,10 +272,10 @@ describe("GrossEditView when a colleague saved the same specimen", () => {
       type("gross 1", "mine");
       colleagueSaves(saveFinal);
 
-      await press(/Finalize/);
+      await press("Finalize");
       await press(choice);
 
-      await waitFor(() => expect(screen.getByRole("button", { name: /Finalize/ })).not.toHaveClass("ant-btn-loading"));
+      await waitFor(() => expect(buttonOf(screen.getByText("Finalize"))).not.toHaveClass("ant-btn-loading"));
       expect(updateCase).not.toHaveBeenCalled();
       expect(onBack).not.toHaveBeenCalled();
     },
@@ -281,7 +285,7 @@ describe("GrossEditView when a colleague saved the same specimen", () => {
     const { onBack } = await open();
     type("gross 1", "mine");
 
-    await press(/Finalize/);
+    await press("Finalize");
 
     await waitFor(() => expect(onBack).toHaveBeenCalled());
     expect(specimenOf(A).gross_description).toBe("mine");
