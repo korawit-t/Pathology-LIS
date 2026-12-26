@@ -42,3 +42,8 @@ class BulkSaveDraft(BaseModel):
 
     pathologists: List[dict]
     signed_by_id: Optional[int] = None
+
+    # The newest diagnosis row the page loaded, 0 for a case that had none.
+    # Every save writes new rows, so another number on the server means someone
+    # has saved since. None (an older page) is not checked.
+    base_diagnosis_id: Optional[int] = None

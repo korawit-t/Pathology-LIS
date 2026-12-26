@@ -4,7 +4,12 @@ from sqlalchemy import desc, func as sql_func
 from app.utils.time import local_now
 from app.utils.consult_lock import assert_consult_not_locked
 from app.utils.diagnosis_lock import closed_case_error, is_closed, split_update_of_closed_case
-from app.utils.signatures import reconcile_signatures
+from app.utils.report_text import text_changed
+from app.utils.signatures import (
+    CYTOTECH_SIGNER_ROLES,
+    reconcile_signatures,
+    without_signatures,
+)
 from app.crud.system_setting import get_master_settings
 
 from app.models.nongyne_diagnosis import NongyneDiagnosis
@@ -137,6 +142,22 @@ def create_nongyne_diagnosis(
     db.refresh(db_obj)
     return db_obj
 
+# What a signature on a non-gyne result is given to.
+_RESULT_FIELDS = ("gross_description", "microscopic_description", "diagnosis", "comment")
+
+
+def signatures_after_change(signers):
+    """The signers of a result that is no longer the one they signed. The
+    screener stays signed: theirs is for the screening, given when the case is
+    handed over, and the pathologist writes the result from there."""
+    return without_signatures(signers, keep_roles=CYTOTECH_SIGNER_ROLES)
+
+
+def _requires_all_signatures(db: Session) -> bool:
+    settings = get_master_settings(db)
+    return bool(settings and settings.require_all_non_gyne_sign)
+
+
 def verify_signers_on_save(db: Session, signers, on_record, actor_id):
     """Under 'Require All Signatures (Non-Gyne)' a save can add only the saver's
     own signature — anyone else's signed_at stays as recorded (or is cleared).
@@ -144,8 +165,7 @@ def verify_signers_on_save(db: Session, signers, on_record, actor_id):
     Returns the signers to store (unchanged when the setting is off)."""
     if signers is None:
         return signers
-    settings = get_master_settings(db)
-    if not (settings and settings.require_all_non_gyne_sign):
+    if not _requires_all_signatures(db):
         return signers
     return reconcile_signatures(signers, on_record, actor_id, local_now().isoformat())
 
@@ -157,9 +177,15 @@ def update_nongyne_diagnosis(
     assert_consult_not_locked(case)
 
     update_data = obj_in.model_dump(exclude_unset=True)
+    on_record = db_obj.signers
+    if text_changed(db_obj, update_data, _RESULT_FIELDS) and _requires_all_signatures(db):
+        # The people who signed saw the earlier result. A save that leaves the
+        # signers out would keep them as they are.
+        on_record = signatures_after_change(on_record)
+        update_data.setdefault("signers", on_record)
     if "signers" in update_data:
         update_data["signers"] = verify_signers_on_save(
-            db, update_data["signers"], db_obj.signers, actor_id
+            db, update_data["signers"], on_record, actor_id
         )
 
     if is_closed(case, "nongyne") and (

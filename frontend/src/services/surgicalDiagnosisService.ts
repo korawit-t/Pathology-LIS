@@ -1,31 +1,8 @@
-import logger from "../utils/logger";
 import api from "./httpClient";
-import {
-  SurgicalDiagnosis,
-  CreateDiagnosisPayload,
-  UpdateDiagnosisPayload,
-} from "../types/surgicalDiagnosis";
+import { SurgicalDiagnosis } from "../types/surgicalDiagnosis";
+import type { BulkSaveDraft, BulkSaveResult } from "../types/surgicalBulk";
 
 const SurgicalDiagnosisService = {
-  // 1. สร้างการวินิจฉัย (Original Entry เท่านั้น)
-  createDiagnosis: async (
-    payload: CreateDiagnosisPayload,
-  ): Promise<SurgicalDiagnosis> => {
-    const response = await api.post<SurgicalDiagnosis>(
-      "/surgical-diagnoses",
-      payload,
-    );
-    return response.data;
-  },
-
-  // 2. สร้าง Entry ถัดไป (Addendum/Revised) 🚩 ใช้ Endpoint พิเศษตาม Backend
-  createNextEntry: async (specimenId: number): Promise<SurgicalDiagnosis> => {
-    const response = await api.post<SurgicalDiagnosis>(
-      `/surgical-diagnoses/specimen/${specimenId}/next`,
-    );
-    return response.data;
-  },
-
   // 3. ดึงรายการวินิจฉัยทั้งหมดของชิ้นเนื้อ (History List)
   getDiagnosesBySpecimen: async (
     specimenId: number,
@@ -39,47 +16,6 @@ const SurgicalDiagnosisService = {
   getDiagnosesByCase: async (caseId: number): Promise<SurgicalDiagnosis[]> => {
     const response = await api.get<SurgicalDiagnosis[]>(
       `/surgical-diagnoses/case/${caseId}`,
-    );
-    return response.data;
-  },
-
-  // 4. ดึงข้อมูลราย ID
-  getDiagnosisById: async (diagnosisId: number): Promise<SurgicalDiagnosis> => {
-    const response = await api.get<SurgicalDiagnosis>(
-      `/surgical-diagnoses/${diagnosisId}`,
-    );
-    return response.data;
-  },
-
-  // 5. อัปเดตข้อมูลการวินิจฉัย (เฉพาะ Draft)
-  updateDiagnosis: async (
-    diagnosisId: number,
-    payload: UpdateDiagnosisPayload,
-  ): Promise<SurgicalDiagnosis> => {
-    try {
-      const response = await api.patch<SurgicalDiagnosis>(
-        `/surgical-diagnoses/${diagnosisId}`,
-        payload,
-      );
-      return response.data;
-    } catch (error: any) {
-      throw error.response?.data?.detail || "Update failed";
-    }
-  },
-
-  // 6. ลงนามยืนยันผล (Sign-off)
-  signOffDiagnosis: async (
-    diagnosisId: number,
-    revisionReason: string | null = null,
-  ): Promise<SurgicalDiagnosis> => {
-    const payload: { status: string; revision_reason?: string } = {
-      status: "signed",
-    };
-    if (revisionReason) payload.revision_reason = revisionReason;
-
-    const response = await api.patch<SurgicalDiagnosis>(
-      `/surgical-diagnoses/${diagnosisId}`,
-      payload,
     );
     return response.data;
   },
@@ -98,18 +34,14 @@ const SurgicalDiagnosisService = {
   },
 
   // 10. บันทึกร่างข้อมูลแบบกลุ่ม (Bulk Save Draft) 🚩 สำหรับโหมดใหม่
-  bulkSaveDraft: async (payload: Record<string, unknown>): Promise<unknown> => {
-    try {
-      // ยิงไปที่ Endpoint ใหม่ที่เราสร้างใน Router
-      const response = await api.post(
-        "/surgical-diagnoses/bulk-save-draft",
-        payload,
-      );
-      return response.data;
-    } catch (error: any) {
-      logger.error("Bulk Save Error:", error);
-      throw error.response?.data?.detail || "Bulk save failed";
-    }
+  // Rejects with the axios error: callers tell a refusal by its status
+  // (412 newer version saved, 423 locked) and show the server's detail.
+  bulkSaveDraft: async (payload: BulkSaveDraft): Promise<BulkSaveResult> => {
+    const response = await api.post<BulkSaveResult>(
+      "/surgical-diagnoses/bulk-save-draft",
+      payload,
+    );
+    return response.data;
   },
 };
 

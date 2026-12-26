@@ -11,7 +11,13 @@ import { User } from "../types/user";
 import { LoginResponse } from "../types/auth";
 import { UserRole } from "../constants/roles.constants";
 import api, { API_BASE_URL } from "../services/httpClient";
-import { clearLocalSession, lastActivityAt, recordActivity } from "../services/authSession";
+import {
+  clearLocalSession,
+  lastActivityAt,
+  recordActivity,
+  sessionTakenOver,
+  setPageUser,
+} from "../services/authSession";
 import axios from "axios";
 import { getHomeRoute } from "../utils/hasRole";
 import SystemSettingService from "../services/systemSettingService";
@@ -85,6 +91,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
           const parsedUser = JSON.parse(savedUser);
           const parsedRoles = savedRoles ? JSON.parse(savedRoles) : [];
+          setPageUser(parsedUser.id);
 
           // Re-read enrolment status rather than trusting anything stored
           // locally. If it cannot be fetched the gate simply does not engage —
@@ -107,6 +114,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
             mfa_setup_due_in_days: mfaSetupDueInDays,
           });
         } catch {
+          setPageUser(null);
           clearLocalSession();
         }
       }
@@ -117,6 +125,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const handleLoginSuccess = useCallback(
     (data: LoginResponse) => {
+      setPageUser(data.user?.id);
       localStorage.setItem("roles", JSON.stringify(data.roles));
 
       const userWithRoles: User = {
@@ -154,9 +163,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const logout = useCallback(() => {
-    api.post("/auth/logout").catch(() => {});
     const lastSlug = localStorage.getItem("last_hospital_slug") || "master";
-    clearLocalSession();
+    // Somebody else has signed in in another tab since: the session is theirs,
+    // and only this page is closed.
+    if (!sessionTakenOver()) {
+      api.post("/auth/logout").catch(() => {});
+      clearLocalSession();
+    }
+    setPageUser(null);
     localStorage.setItem("last_hospital_slug", lastSlug);
     setUser(null);
     setIdleWarning(false);

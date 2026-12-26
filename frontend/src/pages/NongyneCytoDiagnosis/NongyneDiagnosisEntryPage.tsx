@@ -70,6 +70,11 @@ import SimpleTiptapEditor from "../../components/Editors/SimpleTiptapEditor";
 import DiagnosticTemplateSystem from "../Pathologist/SurgicalDiagnosticTemplate/DiagnosticTemplateSystem";
 import GrossTemplateSystem from "../Gross/components/GrossTemplateSystem";
 import { toPathologistOptions } from "../../utils/pathologistOptions";
+import {
+  SIGN_AGAIN_SECONDS,
+  clearedSignatures,
+  signAgainNotice,
+} from "../../utils/clearedSignatures";
 
 const { TextArea } = Input;
 const { Text } = Typography;
@@ -409,7 +414,19 @@ const NongyneDiagnosisEntryPage: React.FC<NongyneDiagnosisEntryPageProps> = (
       : diagnosisValues;
 
     if (diagnosis) {
-      await NongyneDiagnosisService.update(diagnosis.id, diagnosisPayload);
+      const saved = await NongyneDiagnosisService.update(diagnosis.id, diagnosisPayload);
+      // The server takes signatures off when the text they were given to
+      // changes: say whose, and stop listing them as signed.
+      const cleared = clearedSignatures(diagnosis.signers, saved?.signers);
+      if (cleared.length > 0) {
+        setDiagnosis(saved);
+        form.setFieldValue("signers", saved.signers);
+        message.warning({
+          content: signAgainNotice(cleared, allUsers),
+          key: "sign-again",
+          duration: SIGN_AGAIN_SECONDS,
+        });
+      }
     } else {
       await NongyneDiagnosisService.create({
         ...diagnosisPayload,

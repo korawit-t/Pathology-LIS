@@ -5,7 +5,11 @@ from zoneinfo import ZoneInfo
 from app.utils.report_approval import APPROVE_ACTIONS, REJECT_ACTIONS, assert_awaiting_approval
 from app.utils.time import local_now
 from app.utils.release_guard import assert_not_cancelled
-from app.utils.signatures import NO_SIGNER_DETAIL, reconcile_signatures, signers_left_out
+from app.utils.signatures import (
+    NO_SIGNER_DETAIL,
+    reconcile_signatures,
+    signers_left_out,
+)
 from app.utils.storage_paths import find_for_report
 from app.utils.report_round_heading import round_heading_html
 from app.models.nongyne_cyto_report import NongyneCytoReport, NongyneReportStatus, NongyneReportType, NongyneReportSigner
@@ -15,7 +19,7 @@ from app.models.nongyne_diagnosis import NongyneDiagnosis
 from app.models.cyto_approval_log import CytoReportAuditLog
 from app.models.user import User
 from app.crud.system_setting import get_master_settings
-from app.crud.nongyne_diagnosis import last_published_at, went_out
+from app.crud.nongyne_diagnosis import last_published_at, signatures_after_change, went_out
 from app.crud.organization import resolve_lab_header
 from app.crud.report_images import case_images_snapshot
 from app.schemas.report_approval import ReportApproveRequest
@@ -107,16 +111,20 @@ def _resolve_signed_at(signer: dict, current_user_id: int | None):
     return signed_at
 
 
-def _signers_of_this_round(db: Session, case_id: int) -> List[dict]:
-    """The signer list saved on the round about to go out: the newest row of the
-    highest order, the one prepare_nongyne_report_data() prints. An addendum
-    leaves the original row current too, and its signers are not this round's."""
-    diag = (
+def _diagnosis_of_this_round(db: Session, case_id: int) -> NongyneDiagnosis | None:
+    """The round about to go out: the newest row of the highest order, the one
+    prepare_nongyne_report_data() prints. An addendum leaves the original row
+    current too, and its signers are not this round's."""
+    return (
         db.query(NongyneDiagnosis)
         .filter(NongyneDiagnosis.case_id == case_id)
         .order_by(NongyneDiagnosis.diagnosis_order.desc(), NongyneDiagnosis.created_at.desc())
         .first()
     )
+
+
+def _signers_of_this_round(db: Session, case_id: int) -> List[dict]:
+    diag = _diagnosis_of_this_round(db, case_id)
     return (diag.signers or []) if diag else []
 
 
@@ -129,14 +137,9 @@ def _verified_signers(
     settings = get_master_settings(db)
     if not (settings and settings.require_all_non_gyne_sign) or not signers:
         return signers
-    current_diag = (
-        db.query(NongyneDiagnosis)
-        .filter(NongyneDiagnosis.case_id == case_id, NongyneDiagnosis.is_current.is_(True))
-        .first()
-    )
     return reconcile_signatures(
         signers,
-        current_diag.signers if current_diag else None,
+        _signers_of_this_round(db, case_id),
         current_user_id,
         local_now(),
         actor_signs=True,
@@ -486,14 +489,9 @@ def publish_nongyne_report(
         # reflect who actually signed or when.
         db_report.signers_snapshot = snapshot_signers
 
-    # Stamp signers onto the current diagnosis for worklist filtering
+    # Stamp signers onto the diagnosis going out, for worklist filtering
     if signers:
-        from app.models.nongyne_diagnosis import NongyneDiagnosis
-        current_diag = (
-            db.query(NongyneDiagnosis)
-            .filter(NongyneDiagnosis.case_id == case_id, NongyneDiagnosis.is_current.is_(True))
-            .first()
-        )
+        current_diag = _diagnosis_of_this_round(db, case_id)
         if current_diag:
             current_diag.signers = diag_signers
             db.add(current_diag)
@@ -845,6 +843,12 @@ def process_nongyne_report_approval(
         if db_report.case_id is not None:
             # The sign-off didn't go out: its stains wait for the next one.
             nongyne_stain_crud.unmark_unreleased_stains(db, db_report.case_id)
+            # The pathologists sign again after the correction, as on a surgical
+            # report. A signature left here also kept the case out of that
+            # person's worklist (exclude_signed_by).
+            diagnosis = _diagnosis_of_this_round(db, db_report.case_id)
+            if diagnosis:
+                diagnosis.signers = signatures_after_change(diagnosis.signers)
             # Sending a cancelled case's report back clears it from the queue
             # and leaves the case cancelled.
             if db_case and not db_case.is_cancelled:

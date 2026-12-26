@@ -15,6 +15,7 @@ interface PreparePayloadProps {
   surgicalCase: SurgicalCase;
   diagnosisMode: "individual" | "integrated" | "clean";
   user: User;
+  baseDiagnosisId?: number;
   finalizeData?: {
     stain_quality?: string;
     tissue_quality?: string;
@@ -32,6 +33,7 @@ export const prepareBulkSavePayload = ({
   surgicalCase,
   diagnosisMode,
   user,
+  baseDiagnosisId,
   finalizeData,
 }: PreparePayloadProps): BulkSaveDraft => {
   const formValues = form.getFieldsValue(true);
@@ -91,6 +93,7 @@ export const prepareBulkSavePayload = ({
 
   return {
     case_id: Number(surgicalCase?.id),
+    base_diagnosis_id: baseDiagnosisId,
     diagnosis_mode: diagnosisMode,
     clinical_diagnosis: formValues.clinical_diagnosis || null,
     has_malignancy: hasMalignancy,

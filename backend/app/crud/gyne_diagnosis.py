@@ -8,19 +8,43 @@ from app.utils.diagnosis_lock import closed_case_error, is_closed, split_update_
 from app.utils.release_guard import assert_not_cancelled
 from app.crud.gyne_qc_guard import assert_not_awaiting_qc
 from app.crud.system_setting import get_master_settings
-from app.utils.signatures import reconcile_signatures
+from app.utils.report_text import text_changed
+from app.utils.signatures import reconcile_signatures, without_signatures
 from app.utils.time import local_now
 from typing import Optional
 
 
-def _verify_signers_on_save(db: Session, data: dict, on_record, actor_id: Optional[int]) -> None:
+# What a signature on a gyne result is given to.
+_RESULT_FIELDS = (
+    "adequacy_id",
+    "endocervical_status_id",
+    "quality_id",
+    "category_1_id",
+    "category_2_id",
+    "adequacy",
+    "category",
+    "interpretation",
+    "note",
+)
+
+
+def _verify_signers_on_save(
+    db: Session, data: dict, row: Optional[GyneDiagnosis], actor_id: Optional[int]
+) -> None:
     """Under 'Require All Signatures (Gyne)' a save can add only the saver's own
-    signature — anyone else's signed_at stays as recorded (or is cleared). The
-    publish gate trusts these saved signatures, so they must be real."""
-    if data.get("signers") is None:
-        return
+    signature — anyone else's signed_at stays as recorded (or is cleared), and
+    goes when the save changes the result they signed. The publish gate trusts
+    these saved signatures, so they must be real."""
     settings = get_master_settings(db)
     if not (settings and settings.require_all_gyne_sign):
+        return
+    on_record = row.signers if row else None
+    if row is not None and text_changed(row, data, _RESULT_FIELDS):
+        # A save that leaves the signers out would keep them as they are.
+        if "signers" not in data:
+            data["signers"] = without_signatures(on_record)
+        on_record = None
+    if data.get("signers") is None:
         return
     data["signers"] = reconcile_signatures(
         data["signers"], on_record, actor_id, local_now().isoformat()
@@ -118,7 +142,9 @@ def revise_diagnosis(
         # 3. เตรียมข้อมูลสำหรับเวอร์ชันใหม่
         # ดึงข้อมูลเดิมมาเป็นฐาน (Base)
         update_data = diag_in.model_dump(exclude_unset=True, mode='json')
-        _verify_signers_on_save(db, update_data, old_diag.signers, actor_id)
+        # A revision is a new result: nobody has signed it yet, except the
+        # person saving it if they say so.
+        _verify_signers_on_save(db, update_data, None, actor_id)
 
         # สร้าง Object ใหม่โดยคัดลอกค่าจาก old_diag
         # เราต้อง map field ใหม่ๆ ด้วย
@@ -137,7 +163,7 @@ def revise_diagnosis(
             category_1_id=update_data.get("category_1_id", old_diag.category_1_id),
             category_2_id=update_data.get("category_2_id", old_diag.category_2_id),
             
-            signers=update_data.get("signers", old_diag.signers),
+            signers=update_data.get("signers", without_signatures(old_diag.signers)),
             
             revised_reason=update_data.get("revised_reason"),
             version=old_diag.version + 1,
@@ -177,7 +203,7 @@ def update_diagnosis(
         )
 
     update_data = diag_in.model_dump(exclude_unset=True, mode='json')
-    _verify_signers_on_save(db, update_data, db_diag.signers, actor_id)
+    _verify_signers_on_save(db, update_data, db_diag, actor_id)
     if is_closed(case, "gyne"):
         update_data, refused = split_update_of_closed_case(case, db_diag, update_data)
         if refused:

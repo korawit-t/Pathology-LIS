@@ -51,6 +51,33 @@ def password_change_due(user: User, db: Session) -> Optional[str]:
     return None
 
 
+# Sent by the web app with every request: the id of the user the page is showing.
+PAGE_USER_HEADER = "X-Page-User"
+# On the refusal, so the page can tell it from the other 409s (a PDF request
+# cannot read the body of an error).
+SESSION_USER_CHANGED_HEADER = "X-Session-User-Changed"
+
+
+def _assert_page_shows(user: User, request: Request) -> None:
+    """409 when the page was opened by somebody else than the session's user.
+
+    The session cookie belongs to the whole browser. When B signs in in a second
+    tab of a shared computer, the tab A left open goes on showing A while the
+    server takes everything it sends as B: a cytology report went out over A's
+    name that way. A client that sends no header is not checked.
+    """
+    shown = request.headers.get(PAGE_USER_HEADER)
+    if shown and shown != str(user.id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Another user has signed in to this browser since this page was "
+                "opened. Reload the page to continue."
+            ),
+            headers={SESSION_USER_CHANGED_HEADER: "1"},
+        )
+
+
 def get_current_user(
     request: Request,
     access_token: Optional[str] = Cookie(default=None),
@@ -100,6 +127,7 @@ def get_current_user(
         raise credentials_exception
     if issued_before_password_change(user, issued_at):
         raise credentials_exception
+    _assert_page_shows(user, request)
 
     # Enforced here so it covers every route. As a per-router dependency
     # (check_password_status) it reached 11 routers of 71, so a temporary or

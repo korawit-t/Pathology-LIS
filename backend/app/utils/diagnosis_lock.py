@@ -11,13 +11,12 @@ Correcting a signed result is a revision (gyne) or an addendum (non-gyne), which
 keeps what it replaces.
 """
 
-import html
-import re
 from typing import Any
 
 from fastapi import HTTPException
 
 from app.enums.case_states import is_content_locked
+from app.utils.report_text import words
 
 # Not the wording of the result: a second sign-off changes these and nothing else.
 _SIGNATURE_FIELDS = frozenset({"signers", "status"})
@@ -46,10 +45,7 @@ def _comparable(field: str, value: Any) -> Any:
             (s.get("user_id"), s.get("role") or "primary", bool(s.get("signed_at")))
             for s in value or []
         )
-    if isinstance(value, str):
-        # The words, not the markup: the editor may re-wrap text nobody touched.
-        return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", value)).split())
-    return "" if value is None else value
+    return words(value)
 
 
 def split_update_of_closed_case(case, row, update: dict) -> tuple[dict, bool]:

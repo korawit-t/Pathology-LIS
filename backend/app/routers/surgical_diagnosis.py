@@ -5,11 +5,7 @@ from typing import List
 from app.db.database import get_db
 
 # อัปเดตการ Import Schema ให้ตรงกับชื่อใหม่
-from app.schemas.surgical_diagnosis import (
-    SurgicalDiagnosisCreate,
-    SurgicalDiagnosisUpdate,
-    SurgicalDiagnosisResponse,
-)
+from app.schemas.surgical_diagnosis import SurgicalDiagnosisResponse
 from app.crud import surgical_diagnosis as crud
 from app.crud.surgical_report import finalize_and_snapshot_orchestrator
 from app.models.surgical_diagnosis import SurgicalDiagnosis
@@ -27,17 +23,11 @@ from app.core.roles import CAN_MANAGE_SETTINGS
 router = APIRouter(prefix="/surgical-diagnoses", tags=["Surgical Diagnoses"])
 
 
-@router.post(
-    "",
-    response_model=SurgicalDiagnosisResponse,
-    dependencies=[Depends(CAN_WRITE_REPORT)],
-)
-def create_diagnosis_entry(
-    diag_in: SurgicalDiagnosisCreate, db: Session = Depends(get_db)
-):
-    # ไม่ต้องดัก Error 400 ตรงนี้แล้ว
-    # ปล่อยให้ crud.create_diagnosis จัดการตามลำดับ (Order)
-    return crud.create_diagnosis(db, diag_in)
+# There is no route that writes one diagnosis row. POST "" and PATCH "/{id}" took
+# a status as well, so another pathologist could reword a draft and mark it
+# signed with nobody's signature on it, and it then printed under the name of
+# whoever signed the case out. The screens never used them: text goes in through
+# bulk-save-draft below, and signing is finalize.
 
 
 # --- 3. ดึงประวัติการวินิจฉัยทั้งหมดของชิ้นเนื้อ (Cumulative View) ---
@@ -81,30 +71,6 @@ def get_case_diagnoses(
     assert_hospital_scoped_access(current_user, case.hospital_id if case else None)
     diagnoses = crud.list_diagnoses_by_case(db, case_id)
     return diagnoses
-
-
-# --- 4. แก้ไขการวินิจฉัย (เฉพาะตอนเป็น Draft) ---
-@router.patch(
-    "/{diagnosis_id}",
-    response_model=SurgicalDiagnosisResponse,
-    dependencies=[Depends(CAN_WRITE_REPORT)],
-)
-def update_diagnosis(
-    diagnosis_id: int,
-    diag_update: SurgicalDiagnosisUpdate,
-    db: Session = Depends(get_db),
-):
-    db_diag = crud.get_diagnosis(db, diagnosis_id)
-    if not db_diag:
-        raise HTTPException(status_code=404, detail="Diagnosis record not found")
-
-    if db_diag.status == "signed":
-        raise HTTPException(
-            status_code=403,
-            detail="Cannot edit signed diagnosis. Use 'Next Entry' for Addendum/Revision.",
-        )
-
-    return crud.update_diagnosis(db, diagnosis_id, diag_update)
 
 
 # --- 5. ลบการวินิจฉัย (เฉพาะ Draft ล่าสุดเท่านั้น) ---

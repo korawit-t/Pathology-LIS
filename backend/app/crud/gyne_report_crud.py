@@ -6,6 +6,7 @@ from app.models.cyto_approval_log import CytoReportAuditLog
 from app.crud.gyne_qc_guard import QC_BYPASS_BLOCKED, assert_not_awaiting_qc, deny
 from app.crud.gyne_cyto_report import freeze_signer_names, outstanding_signatures_detail
 from app.crud.system_setting import get_master_settings
+from app.crud.gyne_cyto_report import clear_signatures
 from app.models.user import User
 from app.schemas.report_approval import ReportApproveRequest
 from app.utils.report_approval import APPROVE_ACTIONS, REJECT_ACTIONS, assert_awaiting_approval
@@ -124,6 +125,7 @@ def process_gyne_report_approval(
         db_report.status = GyneReportStatus.DRAFT
 
         if db_report.case_id is not None:
+            clear_signatures(db, db_report.case_id)
             db_case = db.query(GyneCytologyCase).filter(GyneCytologyCase.id == db_report.case_id).first()
             if db_case and not db_case.is_cancelled:
                 db_case.status = "screened"  # Back to screened state for correction

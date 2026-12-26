@@ -18,6 +18,7 @@ import ForceChangePassword from "./pages/Auth/ForceChangePassword";
 import MfaSetup from "./pages/Auth/MfaSetup";
 import ProtectedRoute from "./components/auth/ProtectedRoute";
 import StepUpGate from "./components/auth/StepUpGate";
+import SessionUserGate from "./components/auth/SessionUserGate";
 import NewVersionNotice from "./components/NewVersionNotice";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 
@@ -64,6 +65,8 @@ const MainApp: React.FC = () => {
           {/* Answers any request the server refuses with step_up_required,
               wherever it was fired from, and lets it be retried. */}
           <StepUpGate />
+          {/* A tab left open while someone else signed in in another one. */}
+          <SessionUserGate />
           <Layout style={{ minHeight: "100vh", ...backgroundStyle }}>
             <Routes>
               {/* 🔓 หน้าที่ใครก็เข้าได้ */}

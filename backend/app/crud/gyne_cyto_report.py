@@ -6,7 +6,13 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from app.utils.time import local_now
 from app.utils.release_guard import assert_not_cancelled
-from app.utils.signatures import NO_SIGNER_DETAIL, reconcile_signatures, signers_left_out
+from app.utils.signatures import (
+    CYTOTECH_SIGNER_ROLES,
+    NO_SIGNER_DETAIL,
+    reconcile_signatures,
+    signers_left_out,
+    without_signatures,
+)
 from app.utils.storage_paths import find_for_report
 from app.models.gyne_cyto_report import GyneCytoReport, GyneReportStatus, GyneReportType, GyneReportSigner
 from app.models.gyne_cyto_case import GyneCytologyCase
@@ -90,6 +96,19 @@ def _signers_on_record(db: Session, case_id: int) -> List[dict]:
         .first()
     )
     return (current_diag.signers or []) if current_diag else []
+
+
+def clear_signatures(db: Session, case_id: int) -> None:
+    """Take every signature off the case's current diagnosis: the report was
+    sent back, so everyone signs again after the correction. A signature left
+    there also kept the case out of that person's worklist (exclude_signed_by)."""
+    diagnosis = (
+        db.query(GyneDiagnosis)
+        .filter(GyneDiagnosis.case_id == case_id, GyneDiagnosis.is_current == True)
+        .first()
+    )
+    if diagnosis:
+        diagnosis.signers = without_signatures(diagnosis.signers)
 
 
 def _verified_signers(
@@ -356,7 +375,6 @@ def prepare_gyne_report_data(db: Session, case_id: int):
 
 # Signer roles that mean "screened this case", as opposed to reading it out.
 # Mirrors the union in frontend/src/pages/GyneCytoDiagnosis/GyneDiagnosisEntryPage.tsx.
-CYTOTECH_SIGNER_ROLES = ("cytotechnologist", "co-sign cytotechnologist")
 
 
 def _clear_prior_review(db_case) -> None:
@@ -765,6 +783,7 @@ def complete_gyne_review(
         # Send back to cytotech for correction
         db_case.status = "screened"
         db_case.is_reported = False
+        clear_signatures(db, case_id)
         if latest_report:
             latest_report.status = GyneReportStatus.DRAFT
     else:

@@ -10,9 +10,16 @@ by the person it belongs to, at the server's clock.
 With the setting off nothing here is applied: the UI deliberately stamps every
 listed signer when the primary signs out ("Only the Primary Signer's signature
 is required"), and that behaviour is kept as it was.
+
+A signature is for the text it was given to. Once the words of the result
+change, or the report is sent back, it is taken off and that person signs again:
+matching signatures on the user alone issued a changed diagnosis over the name
+of somebody who had only seen the earlier one.
 """
 
 from typing import Any, Iterable
+
+CYTOTECH_SIGNER_ROLES = ("cytotechnologist", "co-sign cytotechnologist")
 
 
 def reconcile_signatures(
@@ -47,6 +54,17 @@ def reconcile_signatures(
             signed_at = recorded.get(uid) if claimed else None
         reconciled.append({**s, "signed_at": signed_at})
     return reconciled
+
+
+def without_signatures(
+    signers: Iterable[dict] | None, keep_roles: Iterable[str] = ()
+) -> list[dict] | None:
+    """The same people, none of them signed except those in ``keep_roles``."""
+    if signers is None:
+        return None
+    return [
+        dict(s) if s.get("role") in keep_roles else {**s, "signed_at": None} for s in signers
+    ]
 
 
 NO_SIGNER_DETAIL = (

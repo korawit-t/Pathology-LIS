@@ -14,6 +14,7 @@ from app.models.surgical_report import SurgicalReport, ReportSigner, ReportStatu
 from app.models.user import User
 
 from app.services.audit_service import log_gross_text_edits
+from app.utils.report_text import words
 from app.utils.time import local_now
 from app.utils.consult_lock import assert_consult_not_locked
 from fastapi import HTTPException
@@ -282,8 +283,70 @@ def _assert_no_report_awaiting_approval(db: Session, case_id: int) -> None:
         )
 
 
+def _newest_diagnosis_id(db: Session, case_id: int) -> int:
+    return (
+        db.query(func.max(SurgicalDiagnosis.id))
+        .filter(SurgicalDiagnosis.case_id == case_id)
+        .scalar()
+        or 0
+    )
+
+
+def _lock_case(db: Session, case_id: int) -> None:
+    """Two saves of one case take turns, so the second sees the first."""
+    db.query(SurgicalCase.id).filter(SurgicalCase.id == case_id).with_for_update().first()
+
+
+def assert_draft_unchanged(db: Session, case_id: int, newest_seen: int | None) -> None:
+    """412 when someone has saved this case since ``newest_seen`` (the id of its
+    newest diagnosis row, 0 for none; None is not checked) was read.
+
+    The form sends every field it holds, so a tab left open put its old text
+    over a colleague's newer draft: no warning, and a draft's text is not in
+    the audit log either."""
+    if newest_seen is None:
+        return
+    _lock_case(db, case_id)
+    if _newest_diagnosis_id(db, case_id) != newest_seen:
+        raise HTTPException(
+            status_code=412,
+            detail=(
+                "Someone has saved a newer version of this report since you "
+                "opened it. Nothing of yours was saved."
+            ),
+        )
+
+
+def _result_text(db: Session, case_id: int, order: int) -> dict:
+    """What a signature on round ``order`` is given to: the words of each
+    diagnosis and microscopic description in it."""
+    rows = db.query(
+        SurgicalDiagnosis.diagnosis_level,
+        SurgicalDiagnosis.surgical_specimen_id,
+        SurgicalDiagnosis.diagnosis,
+        SurgicalDiagnosis.microscopic_description,
+    ).filter(SurgicalDiagnosis.case_id == case_id, SurgicalDiagnosis.diagnosis_order == order)
+    text = {
+        (level, specimen_id): (words(diagnosis), words(micro))
+        for level, specimen_id, diagnosis, micro in rows
+    }
+    # A row with nothing written in it says the same as no row.
+    return {key: value for key, value in text.items() if any(value)}
+
+
+def _gross_text(db: Session, case_id: int) -> dict:
+    return {
+        specimen_id: words(gross)
+        for specimen_id, gross in db.query(
+            SurgicalSpecimen.id, SurgicalSpecimen.gross_description
+        ).filter(SurgicalSpecimen.case_id == case_id)
+    }
+
+
 def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_id: int | None = None):
     try:
+        _lock_case(db, data.case_id)
+
         # --- 1. Update Case Info & Specimen Gross ---
         surgical_case = (
             db.query(SurgicalCase).filter(SurgicalCase.id == data.case_id).first()
@@ -314,6 +377,7 @@ def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_
             return {"order": max_order or 1}
 
         _assert_no_report_awaiting_approval(db, data.case_id)
+        assert_draft_unchanged(db, data.case_id, data.base_diagnosis_id)
 
         surgical_case.diagnosis_mode = data.diagnosis_mode
         surgical_case.clinical_diagnosis = data.clinical_diagnosis
@@ -335,6 +399,7 @@ def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_
         if data.consult_report_out_at is not None:
             surgical_case.consult_report_out_at = data.consult_report_out_at
 
+        gross_before = _gross_text(db, data.case_id)
         if data.gross_descriptions:
             log_gross_text_edits(db, data.case_id, data.gross_descriptions)
             for spec_id, gross_text in data.gross_descriptions.items():
@@ -382,6 +447,8 @@ def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_
                 detail="Tick Update Diagnosis on at least one specimen: "
                        "a new report needs a diagnosis to report.",
             )
+
+        text_before = _result_text(db, data.case_id, current_order)
 
         # --- 3. Cleanup Drafts ของ Order นี้ (ทำเล่มใหม่ต้องล้างไส้ในเก่า) ---
         db.query(SurgicalDiagnosis).filter(
@@ -445,6 +512,11 @@ def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_
 
         db.flush()
 
+        text_changed = (
+            _result_text(db, data.case_id, current_order) != text_before
+            or _gross_text(db, data.case_id) != gross_before
+        )
+
         # --- 5. สร้าง Report Snapshot (ก้อนเดิมที่ทำงานได้ดี) ---
         from app.crud.surgical_report_builder import prepare_report_data
 
@@ -482,6 +554,14 @@ def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_
             )
             .all()
         )
+
+        # A signature is for the text it was given to: whoever signed the
+        # earlier wording signs again. Signing out stamps the person doing it.
+        if text_changed:
+            for signer in current_signers:
+                signer.signed_at = None
+                signer.agreement = None
+                signer.agreement_note = None
 
         signer_map = {s.user_id: s for s in current_signers}
         common_pathologists = data.pathologists or []
@@ -529,6 +609,8 @@ def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_
             "status": "success",
             "message": f"Draft saved for order {current_order}",
             "report_id": report.id,
+            # What the page sends back as base_diagnosis_id on its next save.
+            "latest_diagnosis_id": _newest_diagnosis_id(db, data.case_id),
         }
 
     except Exception as e:

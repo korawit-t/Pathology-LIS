@@ -28,6 +28,7 @@ import {
 import PatientInfoCard from "../../../components/PatientInfoCard";
 import ClinicalInfoSection from "../../../components/ClinicalInfoSection";
 import { useSurgicalReport } from "../hooks/useSurgicalReport";
+import type { SaveOutcome } from "../hooks/useSurgicalReport";
 import SpecimenManagerSection from "../../../components/SpecimenManagerSection/SpecimenManagerSection";
 import PageContainer from "../../../components/Layout/PageContainer";
 import SpecimenIntegratedWorkblock from "./components/SpecimenIntegratedWorkblock";
@@ -191,8 +192,20 @@ const handleOpenFinalizeModal = async () => {
     setIsFinalizeModalOpen(true);
   };
 
+  // The form now holds a colleague's text: back to it, to be read before anyone
+  // signs.
+  const handleNewerVersionLoaded = () => {
+    setIsFinalizeModalOpen(false);
+    setIsDirty(false);
+    setLastSavedAt(null);
+  };
+
   const handleConfirmFinalize = async (data: FinalizeData) => {
-    const success = await handleCompleteWorkflow(data, "Report signed off successfully");
+    const success = await handleCompleteWorkflow(
+      data,
+      "Report signed off successfully",
+      handleNewerVersionLoaded,
+    );
     if (success) {
       setIsFinalizeModalOpen(false);
       onBack();
@@ -200,7 +213,11 @@ const handleOpenFinalizeModal = async () => {
   };
 
   const handleConfirmFinalizeWithConsult = async (data: FinalizeData) => {
-    const success = await handleCompleteWorkflow(data, "Report signed off — Internal Consult request sent");
+    const success = await handleCompleteWorkflow(
+      data,
+      "Report signed off — Internal Consult request sent",
+      handleNewerVersionLoaded,
+    );
     if (success) {
       setIsFinalizeModalOpen(false);
       onBack();
@@ -217,7 +234,11 @@ const handleOpenFinalizeModal = async () => {
       is_pending: true,
       pending_reason: data.pending_reason || "Out-Lab Consult — awaiting results",
     };
-    const success = await handleCompleteWorkflow(outLabData, "Report signed off — flagged for Out-Lab Consult");
+    const success = await handleCompleteWorkflow(
+      outLabData,
+      "Report signed off — flagged for Out-Lab Consult",
+      handleNewerVersionLoaded,
+    );
     if (success) {
       setIsFinalizeModalOpen(false);
       onBack();
@@ -300,6 +321,15 @@ const handleOpenFinalizeModal = async () => {
   // the toolbar's Back has its own Save & Leave prompt (handleBack).
   useUnsavedChangesGuard(isDirty);
   const autoSaveRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Counts edits, so a save knows whether anything was typed while it ran, and
+  // auto-save doesn't repeat one that was refused until something changes.
+  const edits = useRef(0);
+  const refusedAtEdit = useRef<number | null>(null);
+  const saving = useRef<Promise<boolean> | null>(null);
+  const markDirty = useCallback(() => {
+    edits.current += 1;
+    setIsDirty(true);
+  }, []);
 
   // Report-station display preferences, initialized from user.preferences
   const [prefs, setPrefs] = useState<DisplayPreferences>({
@@ -330,6 +360,7 @@ const handleOpenFinalizeModal = async () => {
     hasOriginalSigned,
     settings,
     isAwaitingApproval,
+    newerVersionExists,
     diagnosisMode,
     setDiagnosisMode,
     handleSaveAsIndividualDraft,
@@ -338,6 +369,7 @@ const handleOpenFinalizeModal = async () => {
     handlePreviewPDF,
     handleSelectDiagnosis,
     refresh,
+    discardEdits,
     handleCompleteWorkflow,
     setSurgicalCase,
     ensureAddendumDraft,
@@ -407,23 +439,35 @@ const handleOpenFinalizeModal = async () => {
   }, [completedCasePopupOpen, isHistoryOpen, surgicalCase?.id, historyRefreshKey]);
 
   // ── Unified save (used by toolbar, auto-save, and keyboard shortcut) ──
-  // Resolves false only when the hook refused the save (it has said why), so
-  // Save & Leave and Sign-off stay on the page.
-  const handleSave = useCallback(async (): Promise<boolean> => {
-    if (isFinalizeLocked) return true;
-    try {
-      if (diagnosisMode === "individual") await handleSaveAsIndividualDraft();
-      else if (diagnosisMode === "integrated")
-        await handleSaveAsIntegratedDraft();
-      else if (diagnosisMode === "clean") await handleSaveAsCleanDraft();
-      // Only mark saved on actual success — errors in the hooks show their own toast
-      setLastSavedAt(new Date());
-      setIsDirty(false);
-      return true;
-    } catch {
-      // hook already showed message.error; do not clear dirty / lastSavedAt
-      return false;
-    }
+  // Resolves false when this page's text is not what is on the server now: the
+  // save failed or was called off (the hook has said why), or a colleague's
+  // newer version was loaded instead. Save & Leave and Sign-off then stay here.
+  // One save at a time: a second one would carry the version number the first
+  // has just made old, and be refused as if somebody else had saved.
+  const handleSave = useCallback((): Promise<boolean> => {
+    if (isFinalizeLocked) return Promise.resolve(true);
+    const save = async (): Promise<boolean> => {
+      const editsSent = edits.current;
+      try {
+        let outcome: SaveOutcome | undefined;
+        if (diagnosisMode === "individual") outcome = await handleSaveAsIndividualDraft();
+        else if (diagnosisMode === "integrated") outcome = await handleSaveAsIntegratedDraft();
+        else if (diagnosisMode === "clean") outcome = await handleSaveAsCleanDraft();
+        const reloaded = outcome === "reloaded";
+        setLastSavedAt(reloaded ? null : new Date());
+        if (reloaded || edits.current === editsSent) setIsDirty(false);
+        refusedAtEdit.current = null;
+        return !reloaded;
+      } catch (error) {
+        logger.error("Draft not saved:", error);
+        refusedAtEdit.current = edits.current;
+        return false;
+      }
+    };
+    saving.current ??= save().finally(() => {
+      saving.current = null;
+    });
+    return saving.current;
   }, [
     isFinalizeLocked,
     diagnosisMode,
@@ -489,7 +533,7 @@ const handleOpenFinalizeModal = async () => {
             message.success("AI draft generated — review before saving.");
           }
         }
-        setIsDirty(true);
+        markDirty();
         setAiModalOpen(false);
       } catch (err: unknown) {
         const axiosErr = err as { response?: { data?: { detail?: string } } };
@@ -498,22 +542,24 @@ const handleOpenFinalizeModal = async () => {
         setIsAIGenerating(false);
       }
     },
-    [surgicalCase, buildAIPayload, form],
+    [surgicalCase, buildAIPayload, form, markDirty],
   );
 
   // ── Auto-save on configurable interval when there are unsaved changes ──
   useEffect(() => {
-    if (isEditorLocked || !prefs.auto_save) return;
+    // Off while a newer version waits for the pathologist to decide; Save
+    // brings the question up again.
+    if (isEditorLocked || !prefs.auto_save || newerVersionExists) return;
     autoSaveRef.current = setInterval(() => {
       setIsDirty((dirty) => {
-        if (dirty) handleSave();
+        if (dirty && refusedAtEdit.current !== edits.current) handleSave();
         return dirty;
       });
     }, prefs.auto_save_interval * 1_000);
     return () => {
       if (autoSaveRef.current) clearInterval(autoSaveRef.current);
     };
-  }, [isEditorLocked, prefs.auto_save, prefs.auto_save_interval, handleSave]);
+  }, [isEditorLocked, prefs.auto_save, prefs.auto_save_interval, newerVersionExists, handleSave]);
 
   // ── Keyboard shortcuts: Ctrl/⌘+S = save, Ctrl/⌘+Shift+P = preview ──
   useEffect(() => {
@@ -543,14 +589,13 @@ const handleOpenFinalizeModal = async () => {
       okType: "danger",
       cancelText: "Keep Editing",
       onOk: () => {
-        form.resetFields();
-        refresh();
+        discardEdits();
         setIsDirty(false);
         setLastSavedAt(null);
       },
       onCancel: () => {},
     });
-  }, [isDirty, form, refresh]);
+  }, [isDirty, discardEdits]);
 
   // ── Back with unsaved-changes guard ──
   const handleBack = useCallback(() => {
@@ -778,7 +823,7 @@ const handleOpenFinalizeModal = async () => {
   };
 
   return (
-    <Form form={form} layout="vertical" onValuesChange={() => setIsDirty(true)}>
+    <Form form={form} layout="vertical" onValuesChange={markDirty}>
       <SurgicalReportToolbar
         accessionNo={surgicalCase?.accession_no}
         onBack={handleBack}

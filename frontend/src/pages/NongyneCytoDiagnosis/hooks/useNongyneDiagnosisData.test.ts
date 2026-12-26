@@ -326,6 +326,31 @@ describe("useNongyneDiagnosisData", () => {
       expect(NongyneDiagnosisService.create).not.toHaveBeenCalled();
     });
 
+    it("says whose signature came off and stops listing it", async () => {
+      const signer = (signed_at: string | null) => [{ user_id: 2, role: "primary", signed_at }];
+      const diag = { id: 900, status: "draft", signers: signer("2026-12-26T09:00:00") };
+      const after = { ...diag, signers: signer(null) };
+      (UserService.getUsers as ReturnType<typeof vi.fn>).mockResolvedValue([
+        { id: 2, full_name: "Dr. Beta" },
+      ]);
+      (NongyneDiagnosisService.getByCaseId as ReturnType<typeof vi.fn>).mockResolvedValue([diag]);
+      (NongyneDiagnosisService.update as ReturnType<typeof vi.fn>).mockResolvedValueOnce(after);
+      const form = makeForm();
+      const { result } = renderHook(() => useNongyneDiagnosisData("400", form));
+      await waitFor(() => expect(result.current.allUsers).toHaveLength(1));
+      await waitFor(() => expect(result.current.diagnosis).toEqual(diag));
+
+      await act(async () => {
+        await result.current.saveDraft(values, { isAddendumMode: false, prevDiagnosis: null });
+      });
+
+      expect(message.warning).toHaveBeenCalledWith(
+        expect.objectContaining({ content: expect.stringContaining("sign again: Dr. Beta") }),
+      );
+      expect(form.setFieldValue).toHaveBeenCalledWith("signers", after.signers);
+      expect(result.current.diagnosis).toEqual(after);
+    });
+
     it("creates a new diagnosis when none exists yet", async () => {
       const form = makeForm();
       const { result } = renderHook(() => useNongyneDiagnosisData("400", form));

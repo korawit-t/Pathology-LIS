@@ -363,4 +363,80 @@ describe("SurgicalDiagnosisReportForm/index", () => {
 
     await waitFor(() => expect(baseProps.onBack).toHaveBeenCalled());
   });
+
+  it("stays before sign-off when a newer version was loaded instead of saving", async () => {
+    const handleSaveAsIndividualDraft = vi.fn().mockResolvedValue("reloaded");
+    mockUseSurgicalReport.mockReturnValue(makeHookReturn({ handleSaveAsIndividualDraft }));
+    render(<SurgicalReportForm {...baseProps} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByText("toolbar-sign-off"));
+    });
+    await new Promise((r) => setTimeout(r, 100));
+
+    expect(confirmShowing("Diagnosis is incomplete")).toBe(false);
+  });
+
+  describe("auto-save", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    const type = (value: string) =>
+      fireEvent.change(screen.getByTestId("clinical-input"), { target: { value } });
+    const wait = (seconds: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(seconds * 1000);
+      });
+
+    it("does not repeat a refused save until something is typed", async () => {
+      const handleSaveAsIndividualDraft = refusedSave();
+      mockUseSurgicalReport.mockReturnValue(makeHookReturn({ handleSaveAsIndividualDraft }));
+      render(<SurgicalReportForm {...baseProps} />);
+
+      type("one");
+      await wait(46);
+      await wait(90);
+      expect(handleSaveAsIndividualDraft).toHaveBeenCalledTimes(1);
+
+      type("two");
+      await wait(46);
+      expect(handleSaveAsIndividualDraft).toHaveBeenCalledTimes(2);
+    });
+
+    it("saves one at a time", async () => {
+      let finish!: (value: string) => void;
+      const handleSaveAsIndividualDraft = vi.fn(
+        () => new Promise((resolve) => { finish = resolve; }),
+      );
+      mockUseSurgicalReport.mockReturnValue(makeHookReturn({ handleSaveAsIndividualDraft }));
+      render(<SurgicalReportForm {...baseProps} />);
+
+      type("one");
+      await wait(46);
+      fireEvent.keyDown(document, { key: "s", ctrlKey: true });
+      expect(handleSaveAsIndividualDraft).toHaveBeenCalledTimes(1);
+
+      // Typed while that save ran: still to be saved.
+      type("two");
+      await act(async () => finish("saved"));
+      await wait(46);
+      expect(handleSaveAsIndividualDraft).toHaveBeenCalledTimes(2);
+    });
+
+    it("is off while a newer version waits for a decision", async () => {
+      const handleSaveAsIndividualDraft = vi.fn().mockResolvedValue("saved");
+      mockUseSurgicalReport.mockReturnValue(
+        makeHookReturn({ handleSaveAsIndividualDraft, newerVersionExists: true }),
+      );
+      render(<SurgicalReportForm {...baseProps} />);
+
+      type("one");
+      await wait(90);
+
+      expect(handleSaveAsIndividualDraft).not.toHaveBeenCalled();
+    });
+  });
 });

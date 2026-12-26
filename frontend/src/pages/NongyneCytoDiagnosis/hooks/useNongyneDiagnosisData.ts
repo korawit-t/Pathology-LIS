@@ -17,6 +17,11 @@ import type {
 import logger from "../../../utils/logger";
 import { getErrorDetail } from "../../../utils/errorHandler";
 import { isStepUpRefusal } from "../../../components/auth/StepUpModal";
+import {
+  SIGN_AGAIN_SECONDS,
+  clearedSignatures,
+  signAgainNotice,
+} from "../../../utils/clearedSignatures";
 
 /**
  * Form values for the page's single antd <Form>: the case-level fields
@@ -251,7 +256,22 @@ export function useNongyneDiagnosisData(
       const isCreate =
         !diagnosis || (opts.isAddendumMode && diagnosis.status !== "draft");
       if (!isCreate) {
-        await NongyneDiagnosisService.update(diagnosis.id, { ...diagnosisValues, signers });
+        const saved = await NongyneDiagnosisService.update(diagnosis.id, {
+          ...diagnosisValues,
+          signers,
+        });
+        // The server takes signatures off when the text they were given to
+        // changes: say whose, and stop listing them as signed.
+        const cleared = clearedSignatures(diagnosis.signers, saved?.signers);
+        if (cleared.length > 0) {
+          setDiagnosis(saved);
+          form.setFieldValue("signers", saved.signers);
+          message.warning({
+            content: signAgainNotice(cleared, allUsers),
+            key: "sign-again",
+            duration: SIGN_AGAIN_SECONDS,
+          });
+        }
       } else {
         // Kept here as well as by the caller's refetch: Preview PDF doesn't
         // refetch, and the next save would create the entry a second time.
@@ -269,7 +289,7 @@ export function useNongyneDiagnosisData(
       }
       return { isCreate };
     },
-    [caseId, diagnosis],
+    [allUsers, caseId, diagnosis, form],
   );
 
   // Sign-off: stamps the current user's signer entry, persists slide/stain

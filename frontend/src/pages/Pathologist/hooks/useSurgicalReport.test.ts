@@ -101,7 +101,7 @@ describe("useSurgicalReport — ensureAddendumDraft", () => {
     mockGetCase.mockResolvedValue(makeCase("signed out"));
     mockGetDiagnoses.mockResolvedValue([signedDiagnosis]);
     const { result } = await renderReport();
-    mockBulkSave.mockRejectedValue("Case not found");
+    mockBulkSave.mockRejectedValue({ response: { status: 404, data: { detail: "Case not found" } } });
 
     await act(async () => {
       await expect(result.current.ensureAddendumDraft()).resolves.toBe(false);
