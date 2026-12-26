@@ -12,6 +12,7 @@ from app.schemas.slide_block_release import (
 )
 from app.crud import slide_block_release as crud
 from app.models.user import User
+from app.core.roles import CAN_RELEASE_SLIDE_BLOCK
 from app.dependencies.auth import get_current_user
 
 router = APIRouter(prefix="/slide-block-releases", tags=["Slide Block Release"])
@@ -26,7 +27,12 @@ async def verify_accession(
     return crud.verify_accession_for_release(db, accession_no=accession_no)
 
 
-@router.post("", response_model=SlideBlockReleaseResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=SlideBlockReleaseResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(CAN_RELEASE_SLIDE_BLOCK)],
+)
 async def create_release(
     obj_in: SlideBlockReleaseCreate,
     db: Session = Depends(get_db),
@@ -47,7 +53,11 @@ async def list_releases(
     return crud.get_releases(db, skip=skip, limit=limit, case_type=case_type, release_type=release_type)
 
 
-@router.delete("/{release_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{release_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(CAN_RELEASE_SLIDE_BLOCK)],
+)
 async def cancel_release(
     release_id: int,
     db: Session = Depends(get_db),

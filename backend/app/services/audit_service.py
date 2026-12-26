@@ -5,6 +5,8 @@ from app.context import current_user_id, current_ip
 # Only track these models — add more as needed
 TRACKED_MODELS = {
     "SurgicalCase",
+    "GyneCytologyCase",
+    "NongyneCytologyCase",
     "SurgicalSpecimen",
     "SurgicalDiagnosis",
     "SurgicalBlockStain",
@@ -23,6 +25,19 @@ TRACKED_MODELS = {
     # Identity (name, CID, birth date): a wrong edit puts results on the wrong
     # person, and the row itself keeps no history.
     "Patient",
+    # Slides and blocks handed out of the lab. Cancelling a release deletes
+    # its row, so this is what is left of it.
+    "SlideBlockRelease",
+    # Where a slide is filed; an edited batch keeps no history of its own.
+    "SlideStorageRun",
+    "SlideStorageDetail",
+    # What the server enforces (QC, approval, signatures, MFA) and where
+    # results and patient text are sent.
+    "SystemSetting",
+    "NotificationChannel",
+    "NotificationRule",
+    "ScheduledNotificationRule",
+    "LlmProfile",
 }
 
 # Large free-text report fields. Left out of CREATE/DELETE snapshots for size,
@@ -39,6 +54,12 @@ TEXT_COLUMNS = {
     "gross_note",
     "clinical_info",
 }
+
+# Credentials whose change matters (a notification channel now pointing at
+# another group) but whose value must not be readable in the log: an UPDATE
+# says that they changed, nothing more.
+REDACTED_COLUMNS = {"credentials"}
+REDACTED = "(hidden)"
 
 # Columns that are never in an entry.
 EXCLUDE_COLUMNS = {
@@ -57,7 +78,7 @@ def _snapshot(obj) -> dict:
     state = inspect(obj)
     result = {}
     for col in state.mapper.column_attrs:
-        if col.key in EXCLUDE_COLUMNS or col.key in TEXT_COLUMNS:
+        if col.key in EXCLUDE_COLUMNS or col.key in TEXT_COLUMNS or col.key in REDACTED_COLUMNS:
             continue
         val = getattr(obj, col.key, None)
         # Convert non-serialisable types
@@ -130,6 +151,8 @@ def _changed_columns(obj, session) -> tuple[dict, dict]:
         old_val = hist.deleted[0] if hist.deleted else None
         new_val = hist.added[0] if hist.added else None
         if old_val != new_val:
+            if attr.key in REDACTED_COLUMNS:
+                old_val, new_val = REDACTED, f"{REDACTED} changed"
             if hasattr(old_val, "isoformat"):
                 old_val = old_val.isoformat()
             if hasattr(new_val, "isoformat"):

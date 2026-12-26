@@ -64,10 +64,27 @@ def generate_release_no(db: Session) -> str:
     return f"{prefix}{seq:04d}"
 
 
+def _assert_releasable(case) -> None:
+    """Material leaves the lab only for a case that has been reported and is
+    not cancelled. Checked when the accession is looked up and again when the
+    release is saved."""
+    if case.is_cancelled or case.status == "cancelled":
+        raise HTTPException(
+            status_code=423,
+            detail=f"Case {case.accession_no} has been cancelled. "
+                   "Its slides and blocks cannot be released.",
+        )
+    if not case.is_reported:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Case {case.accession_no} has not been reported yet",
+        )
+
+
 def verify_accession_for_release(db: Session, accession_no: str) -> dict:
     """
     ตรวจสอบ Accession No. ก่อนบันทึกการจำหน่าย
-    Case ต้องรายงานผลแล้ว (is_reported=True)
+    Case ต้องรายงานผลแล้ว (is_reported=True) และไม่ถูกยกเลิก
     """
     surgical = (
         db.query(SurgicalCase)
@@ -81,11 +98,7 @@ def verify_accession_for_release(db: Session, accession_no: str) -> dict:
         .first()
     )
     if surgical:
-        if not surgical.is_reported:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Case {accession_no} has not been reported yet",
-            )
+        _assert_releasable(surgical)
         specimens = [
             {
                 "specimen_label": spec.specimen_label,
@@ -128,11 +141,7 @@ def verify_accession_for_release(db: Session, accession_no: str) -> dict:
         .first()
     )
     if gyne:
-        if not gyne.is_reported:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Case {accession_no} has not been reported yet",
-            )
+        _assert_releasable(gyne)
         return {
             "id": gyne.id,
             "accession_no": gyne.accession_no,
@@ -158,11 +167,7 @@ def verify_accession_for_release(db: Session, accession_no: str) -> dict:
         .first()
     )
     if nongyne:
-        if not nongyne.is_reported:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Case {accession_no} has not been reported yet",
-            )
+        _assert_releasable(nongyne)
         return {
             "id": nongyne.id,
             "accession_no": nongyne.accession_no,
@@ -188,6 +193,9 @@ def create_release(
 ) -> SlideBlockRelease:
     case_model = CASE_MODEL_MAP[obj_in.case_type]
     target = db.get(case_model, obj_in.case_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Case not found")
+    _assert_releasable(target)
     releases_block = obj_in.release_type in ("BLOCK", "BOTH")
 
     if releases_block:
@@ -196,7 +204,7 @@ def create_release(
                 status_code=400,
                 detail="Gyne cytology cases have no block to release",
             )
-        if obj_in.case_type == "NONGYNE_CYTO" and (target is None or not has_cell_block(target)):
+        if obj_in.case_type == "NONGYNE_CYTO" and not has_cell_block(target):
             raise HTTPException(
                 status_code=400,
                 detail="This case has no cell block to release",
@@ -220,11 +228,10 @@ def create_release(
         db.flush()
 
         # อัปเดต flag บน case
-        if target:
-            if obj_in.release_type in ("SLIDE", "BOTH"):
-                target.is_slide_released = True
-            if releases_block:
-                target.is_block_released = True
+        if obj_in.release_type in ("SLIDE", "BOTH"):
+            target.is_slide_released = True
+        if releases_block:
+            target.is_block_released = True
 
         db.commit()
         db.refresh(db_release)

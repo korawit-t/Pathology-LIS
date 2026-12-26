@@ -321,7 +321,6 @@ def prepare_gyne_report_data(db: Session, case_id: int):
         "department_name": db_case.department.name if db_case.department else None,
         "clinician_name": db_case.clinician_name,
         
-        # 🚩 Non-Model Fields (case-level, pop before creating GyneCytoReport)
         "specimen_type": db_case.specimen_type,
         "collection_site": db_case.collection_site,
 
@@ -375,6 +374,35 @@ def _clear_prior_review(db_case) -> None:
     db_case.reviewed_by_id = None
     db_case.reviewed_at = None
     db_case.discrepancy_level = None
+
+
+def freeze_signer_names(db: Session, report: GyneCytoReport) -> None:
+    """Give a report being released a signers_snapshot if it has none.
+
+    The snapshot comes from the diagnosis; one saved without signers leaves it
+    empty, and the PDF then printed whatever the signers' accounts are called
+    on the day it is opened. Done at release, not before: until then a
+    co-signer can still be added or sign."""
+    if report.signers_snapshot:
+        return
+    db.flush()
+    rows = (
+        db.query(GyneReportSigner)
+        .filter(GyneReportSigner.report_id == report.id)
+        .order_by(GyneReportSigner.id)
+        .all()
+    )
+    if rows:
+        report.signers_snapshot = [
+            {
+                "user_id": row.user_id,
+                "full_name": row.user.full_name,
+                "report_name": row.user.report_name,
+                "role": row.role,
+                "signed_at": _fmt_dt(row.signed_at),
+            }
+            for row in rows
+        ]
 
 
 def publish_gyne_report(
@@ -448,10 +476,6 @@ def publish_gyne_report(
         report_data["report_type"] = GyneReportType.REVISED
 
     report_data.pop("signers", None)
-    report_data.pop("registered_at", None)
-    report_data.pop("collect_at", None)
-    report_data.pop("specimen_type", None)
-    report_data.pop("collection_site", None)
 
     report_data["images_snapshot"] = _case_report_images(db, case_id)
 
@@ -599,6 +623,7 @@ def publish_gyne_report(
                 )
                 db_report.status = GyneReportStatus.PUBLISHED
                 db_report.published_at = local_now()
+                freeze_signer_names(db, db_report)
                 his_export_crud.enqueue(
                     db,
                     resource_type="GyneCytoReport",
@@ -774,6 +799,7 @@ def complete_gyne_review(
             for signer_row in latest_report.signers:
                 if signer_row.user_id == reviewer_id and not signer_row.signed_at:
                     signer_row.signed_at = now
+            freeze_signer_names(db, latest_report)
 
             # Enqueue after signers_snapshot is fully synced above, so the
             # export payload's signer list reflects the signature that was
@@ -834,13 +860,8 @@ def prepare_gyne_report_pdf_data(db: Session, case_id: int, is_preview: bool = F
     # ถ้ามีรายงานแล้ว ให้แปลงเป็นดิคชันนารี
     data = {c.name: getattr(report, c.name) for c in report.__table__.columns}
 
-    # Add case registered_at (report.created_at is report creation time, not registration)
     db_case = db.query(GyneCytologyCase).filter(GyneCytologyCase.id == case_id).first()
     data["is_cancelled"] = bool(db_case and db_case.is_cancelled)
-    data["registered_at"] = db_case.registered_at if db_case else None
-    data["collect_at"] = db_case.collect_at if db_case else None
-    data["specimen_type"] = db_case.specimen_type if db_case else None
-    data["collection_site"] = db_case.collection_site if db_case else None
 
     # 🚩 Add Signers from Relationship to PDF Context
     if report.signers_snapshot:

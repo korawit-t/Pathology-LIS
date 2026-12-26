@@ -665,8 +665,8 @@ def update_slide_storage_run(db: Session, run_id: int, obj_in: SlideStorageRunUp
             detail.remark = _clean_text(edit.remark)
 
     for detail_id in remove_ids:
-        # delete-orphan on the relationship turns this into a DELETE.
-        run.details.remove(details_by_id[detail_id])
+        # Not details.remove(): the audit listener does not see an orphan go.
+        db.delete(details_by_id[detail_id])
 
     now = local_now()
     for item in obj_in.add_items:
@@ -697,7 +697,8 @@ def delete_slide_storage_run(db: Session, run_id: int):
                 status_code=409,
                 detail="รอบการจัดเก็บนี้มีสไลด์ที่ถูกทำลายแล้ว ลบไม่ได้",
             )
-        db.query(SlideStorageDetail).filter(SlideStorageDetail.run_id == run_id).delete()
+        # Takes the details with it, one by one, so the audit log keeps where
+        # each slide was.
         db.delete(db_obj)
         db.commit()
         return True

@@ -189,6 +189,10 @@ CAN_DISPATCH_SLIDES = RoleChecker(["admin", "lab_manager", "histo"])
 # reads it.
 CAN_READ_AUDIT_LOG = RoleChecker(["admin"])
 
+# Handing a case's slides or blocks over to someone outside the lab, and
+# cancelling that record. Mirrors PAGE_PERMISSIONS["slide-block-release"].
+CAN_RELEASE_SLIDE_BLOCK = RoleChecker(["admin", "lab_manager", "gross", "histo", "cytotechnologist"])
+
 # --- Critical / malignancy alerts ---
 # Sending an alert broadcasts a patient's name, HN and result to the clinicians'
 # chat groups, and a case's alerts say what it was flagged as before release.

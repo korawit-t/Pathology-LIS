@@ -53,6 +53,13 @@ class GyneCytoReport(Base):
     department_name = Column(String, nullable=True)
     clinician_name = Column(String, nullable=True)
 
+    # --- Specimen info & times printed in the header (Snapshot) ---
+    # The case stays editable after sign-out; the issued report must not follow it.
+    specimen_type = Column(String, nullable=True)
+    collection_site = Column(String, nullable=True)
+    collect_at = Column(DateTime, nullable=True)
+    registered_at = Column(DateTime, nullable=True)
+
     # --- ผลวินิจฉัย (Snapshot) ---
     # เราก๊อปลงมาเป็น Text เพื่อความชัวร์ว่าถึง Master Data จะถูกลบ/แก้ รายงานใบเดิมก็ยังเหมือนเดิม
     adequacy_text = Column(String, nullable=True)

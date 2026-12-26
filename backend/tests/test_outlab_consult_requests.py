@@ -6,11 +6,14 @@ import base64
 import importlib.util
 import io
 import json
+import threading
+import time
 from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import text
+from sqlalchemy.orm import sessionmaker
 
 from app.crud import outlab_consult_request as consult_crud
 from app.crud.gyne_cyto_report import publish_gyne_report
@@ -22,6 +25,7 @@ from app.models.outlab_consult import OutlabConsultRun, OutlabConsultRunDetail
 from app.models.outlab_consult_request import OutlabConsultRequest
 from app.schemas.gyne_diagnosis import GyneDiagnosisCreate
 from app.schemas.outlab_consult import CaseSelection, OutlabConsultRunCreate
+from tests.conftest import _engine
 from tests.factories import (
     MINIMAL_PDF,
     attach_consult_result,
@@ -137,6 +141,94 @@ class TestSecondRound:
 
 
 # ─── The old per-case flag ────────────────────────────────────────────────────
+
+class TestTwoPeopleAtOnce:
+    """The look for an open round came before the case was locked, so two
+    requests at the same moment each opened one; a run then took the second
+    and the first stayed "requested" for good."""
+
+    def _while_a_request_is_being_saved(self, db, case, second):
+        """Run ``second(session)`` in another session while the first request
+        for the case is saved but not committed; commit it once ``second`` is
+        waiting. Returns what ``second`` returned or raised."""
+        Session = sessionmaker(bind=_engine, autoflush=False)
+        first, other = Session(), Session()
+        outcome = []
+
+        def run():
+            try:
+                outcome.append(second(other))
+            except Exception as exc:
+                other.rollback()
+                outcome.append(exc)
+
+        thread = threading.Thread(target=run)
+        try:
+            waiting_pid = other.execute(text("SELECT pg_backend_pid()")).scalar()
+            consult_crud.open_consult(
+                first, "surgical", consult_crud.get_case(first, "surgical", case.id), reason="first"
+            )
+            thread.start()
+            deadline = time.monotonic() + 15
+            while not db.execute(
+                text("SELECT cardinality(pg_blocking_pids(:pid)) > 0"), {"pid": waiting_pid}
+            ).scalar():
+                assert thread.is_alive() and time.monotonic() < deadline, outcome
+                time.sleep(0.01)
+            first.commit()
+            thread.join(timeout=15)
+            assert not thread.is_alive()
+        finally:
+            first.close()
+            thread.join(timeout=15)
+            other.close()
+        db.expire_all()
+        return outcome[0]
+
+    def _rounds(self, db, case):
+        return [(c.seq, c.status, c.reason) for c in consult_crud.list_for_case(db, "surgical", case.id)]
+
+    def test_the_second_request_is_refused(self, db, admin_user):
+        registrar, _ = admin_user
+        case, _ = make_signable_case(db, registrar_id=registrar.id)
+
+        result = self._while_a_request_is_being_saved(db, case, lambda session: consult_crud.request_consult(
+            session, "surgical", case.id, reason="second", destination_lab=None, user_id=registrar.id
+        ))
+
+        assert isinstance(result, HTTPException) and result.status_code == 409
+        assert f"{case.accession_no}-C1" in result.detail
+        assert self._rounds(db, case) == [(1, "requested", "first")]
+
+    def test_a_save_with_the_flag_on_joins_the_round(self, db, admin_user):
+        """Not an error: the pathologist's save goes through as usual."""
+        registrar, _ = admin_user
+        case, _ = make_signable_case(db, registrar_id=registrar.id)
+
+        def save(session):
+            consult_crud.apply_case_flag(
+                session, "surgical", consult_crud.get_case(session, "surgical", case.id),
+                flag=True, reason=None, user_id=registrar.id,
+            )
+            session.commit()
+
+        assert self._while_a_request_is_being_saved(db, case, save) is None
+        assert self._rounds(db, case) == [(1, "requested", "first")]
+        db.refresh(case)
+        assert (case.consult_no, case.consult_status) == (f"{case.accession_no}-C1", "pending")
+
+    def test_a_run_ships_the_round_just_requested(self, db, admin_user):
+        registrar, _ = admin_user
+        case, _ = make_signable_case(db, registrar_id=registrar.id)
+
+        run_id = self._while_a_request_is_being_saved(
+            db, case, lambda session: _dispatch(session, registrar.id, "surgical", case).id
+        )
+
+        assert self._rounds(db, case) == [(1, "sent", "first")]
+        (detail,) = db.query(OutlabConsultRunDetail).filter_by(run_id=run_id).all()
+        assert detail.consult.consult_no == f"{case.accession_no}-C1"
+
 
 class TestCaseFlag:
     def test_flag_still_on_after_release_does_not_open_a_new_round(self, db, admin_user):

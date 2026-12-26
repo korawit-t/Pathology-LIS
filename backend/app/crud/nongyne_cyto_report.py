@@ -357,6 +357,8 @@ def prepare_nongyne_report_data(db: Session, case_id: int):
 
         "specimen_type": db_case.specimen_type,
         "collection_site": db_case.collection_site,
+        "collect_at": db_case.collect_at,
+        "registered_at": db_case.registered_at,
 
         "gross_description": db_diag.gross_description if db_diag else None,
         "microscopic_description": db_diag.microscopic_description if db_diag else None,
@@ -650,13 +652,6 @@ def _enrich_report_data(data: dict, db: Session, case_id: int, images: list | No
     raw_comment = data.get("comment") or data.get("comment_summary") or ""
     data["comment_summary"] = "" if _is_blank_richtext(raw_comment) else raw_comment
 
-    # registered_at + actual case status
-    if not data.get("registered_at"):
-        data["registered_at"] = db_case_obj.registered_at if db_case_obj else None
-    if not data.get("collect_at"):
-        data["collect_at"] = db_case_obj.collect_at if db_case_obj else None
-    if not data.get("department_name"):
-        data["department_name"] = db_case_obj.department.name if (db_case_obj and db_case_obj.department) else None
     actual_case_status = db_case_obj.status if db_case_obj else None
 
     # Badge flags: DRAFT → PENDING APPROVAL → FINAL REPORT

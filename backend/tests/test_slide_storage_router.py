@@ -7,6 +7,7 @@ The router itself requires login (dependencies=[Depends(get_current_user)]
 on the whole APIRouter) but has no role check anywhere — documented, not
 fixed, see the consolidated RBAC report."""
 
+from app.models.audit_log import AuditLog
 from app.utils.time import local_now
 from tests.factories import make_signable_case, make_block, make_block_stain, make_anatomical_pathology_test
 
@@ -125,6 +126,42 @@ class TestEditStoredBatch:
         # Untouched slide keeps its location, and stored_at is not reset.
         assert by_stain[b.id]["storage_location"] == "Drawer 1"
         assert by_stain[a.id]["stored_at"] == detail_a["stored_at"]
+
+    def test_the_audit_log_keeps_where_it_was_and_who_moved_it(self, db, staff_client, staff_user, admin_user):
+        histo, _ = staff_user
+        a, b = self._stained_slides(db, admin_user[0].id, 2)
+        run = self._store(staff_client, histo.id, [a, b])
+        detail_a = next(d for d in run["details"] if d["stain_id"] == a.id)
+        detail_b = next(d for d in run["details"] if d["stain_id"] == b.id)
+
+        r = staff_client.patch(
+            f"/slide-storage/runs/{run['id']}",
+            json={
+                "details": [{"id": detail_a["id"], "storage_location": "Cabinet B"}],
+                "remove_detail_ids": [detail_b["id"]],
+            },
+        )
+        assert r.status_code == 200, r.text
+
+        def last_entry(detail_id):
+            return (
+                db.query(AuditLog)
+                .filter(AuditLog.resource_type == "SlideStorageDetail", AuditLog.resource_id == detail_id)
+                .order_by(AuditLog.id.desc())
+                .first()
+            )
+
+        moved, removed = last_entry(detail_a["id"]), last_entry(detail_b["id"])
+        assert (moved.action, moved.user_id) == ("UPDATE", histo.id)
+        assert moved.old_values == {"storage_location": "Drawer 1"}
+        assert moved.new_values == {"storage_location": "Cabinet B"}
+        assert (removed.action, removed.user_id) == ("DELETE", histo.id)
+        assert (removed.old_values["stain_id"], removed.old_values["run_id"]) == (b.id, run["id"])
+
+        # Deleting the whole batch says where each slide was, too.
+        assert staff_client.delete(f"/slide-storage/runs/{run['id']}").status_code == 204
+        gone = last_entry(detail_a["id"])
+        assert (gone.action, gone.old_values["storage_location"]) == ("DELETE", "Cabinet B")
 
     def test_a_field_left_out_is_left_as_it_is(self, db, staff_client, staff_user, admin_user):
         registrar, _ = admin_user
