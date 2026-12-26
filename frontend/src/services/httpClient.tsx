@@ -1,7 +1,7 @@
 import axios from "axios";
 import { message } from "antd";
 import qs from "qs";
-import { clearLocalSession } from "./authSession";
+import { clearLocalSession, pageUser, reportUserChanged } from "./authSession";
 import { requestStepUp } from "./stepUpBroker";
 
 /** Details the server sends instead of a bare 403 — see StepUpModal. */
@@ -15,6 +15,17 @@ const api = axios.create({
   baseURL: API_BASE_URL,
   withCredentials: true,
   paramsSerializer: (params) => qs.stringify(params, { arrayFormat: "repeat" }),
+});
+
+// Both names are in backend/app/dependencies/auth.py, and allowed in its CORS
+// settings.
+const PAGE_USER_HEADER = "X-Page-User";
+const SESSION_USER_CHANGED_HEADER = "x-session-user-changed";
+
+api.interceptors.request.use((config) => {
+  const id = pageUser();
+  if (id !== null) config.headers.set(PAGE_USER_HEADER, String(id));
+  return config;
 });
 
 let isRefreshing = false;
@@ -70,6 +81,13 @@ api.interceptors.response.use(
       } finally {
         isRefreshing = false;
       }
+    }
+
+    // Someone else signed in in another tab, so this page's requests would go
+    // out in their name. Nothing was done; the caller still gets the error.
+    if (error.response?.status === 409 && error.response.headers?.[SESSION_USER_CHANGED_HEADER]) {
+      reportUserChanged();
+      return Promise.reject(error);
     }
 
     // The server refuses irreversible actions (signing out a report, changing

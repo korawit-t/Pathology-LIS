@@ -383,6 +383,59 @@ describe("useGyneDiagnosisData", () => {
       expect(await screen.findByText("Signed. Waiting for other co-signers.")).toBeInTheDocument();
       expect(GyneDiagnosisService.publishReport).not.toHaveBeenCalled();
     });
+
+    it("require-all-sign goes by the signatures on the server, not the ones this page lists", async () => {
+      (SystemSettingService.getSettings as ReturnType<typeof vi.fn>).mockResolvedValue({
+        require_all_gyne_sign: true,
+      });
+      const { result } = await setup([
+        { user_id: 1, role: "primary", signed_at: null },
+        { user_id: 2, role: "co-sign pathologist", signed_at: "2026-12-26T09:00:00" },
+      ]);
+      const onRecord = [
+        { user_id: 1, role: "primary", signed_at: "2026-12-26T10:00:00" },
+        { user_id: 2, role: "co-sign pathologist", signed_at: null },
+      ];
+      (GyneDiagnosisService.updateDiagnosis as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        ...diag,
+        signers: onRecord,
+      });
+
+      await act(async () => {
+        await result.current.finalize(null, null, null, undefined, {
+          forceEdit: false,
+          requiresPathologistReview: false,
+          signOnlyCurrentUser: false,
+        });
+      });
+
+      expect(await screen.findByText("Signed. Waiting for other co-signers.")).toBeInTheDocument();
+      expect(GyneDiagnosisService.publishReport).not.toHaveBeenCalled();
+    });
+  });
+
+  it("says whose signature came off when a changed result is saved", async () => {
+    const signer = (signed_at: string | null) => [{ user_id: 2, role: "primary", signed_at }];
+    const before = makeDiagnosis({ signers: signer("2026-12-26T09:00:00") });
+    (GyneDiagnosisService.getCurrentDiagnosis as ReturnType<typeof vi.fn>).mockResolvedValue(before);
+    (GyneDiagnosisService.updateDiagnosis as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      ...before,
+      signers: signer(null),
+    });
+    (UserService.getUsers as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: 2, full_name: "Dr. Beta" },
+    ]);
+    const form = makeForm();
+    const { result } = renderHook(() => useGyneDiagnosisData("300", form), { wrapper });
+    await waitFor(() => expect(result.current.diagnosis).toEqual(before));
+    await waitFor(() => expect(result.current.pathologists).toHaveLength(1));
+
+    await act(async () => {
+      await result.current.saveDraft({ interpretation: "changed" }, { isRevision: false });
+    });
+
+    expect(await screen.findByText(/sign again: Dr\. Beta/)).toBeInTheDocument();
+    expect(form.setFieldValue).toHaveBeenCalledWith("signers", signer(null));
   });
 
   describe("completeReview", () => {

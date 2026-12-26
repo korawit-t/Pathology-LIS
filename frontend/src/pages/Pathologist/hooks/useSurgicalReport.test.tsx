@@ -1,9 +1,10 @@
 import React from "react";
-import { render, waitFor, act } from "@testing-library/react";
-import { Form, type FormInstance } from "antd";
+import { render, waitFor, act, screen, fireEvent } from "@testing-library/react";
+import { Form, Modal, message, type FormInstance } from "antd";
 import { useSurgicalReport } from "./useSurgicalReport";
 import SurgicalDiagnosisService from "../../../services/surgicalDiagnosisService";
 import SurgicalCaseService from "../../../services/surgicalCaseService";
+import SurgicalReportService from "../../../services/surgicalReportService";
 import type { User } from "../../../types/user";
 
 vi.mock("../../../services/userService", () => ({
@@ -19,7 +20,10 @@ vi.mock("../../../services/surgicalDiagnosisService", () => ({
   default: { getDiagnosesByCase: vi.fn(), bulkSaveDraft: vi.fn().mockResolvedValue({}) },
 }));
 vi.mock("../../../services/surgicalReportService", () => ({
-  default: { previewReportPdf: vi.fn().mockResolvedValue(new Blob(["pdf"])) },
+  default: {
+    previewReportPdf: vi.fn().mockResolvedValue(new Blob(["pdf"])),
+    finalizeAndSnapshot: vi.fn(),
+  },
 }));
 
 const user = { id: 1, username: "path1", full_name: "Dr. Path" } as User;
@@ -61,7 +65,14 @@ let hook: ReturnType<typeof useSurgicalReport> & { form: FormInstance };
 function Harness() {
   const [form] = Form.useForm();
   hook = { ...useSurgicalReport("100", user, form), form };
-  return <Form form={form} />;
+  return (
+    <Form form={form}>
+      {/* As on the page: a field named by the specimen's id, with a default. */}
+      <Form.Item name={["diagnoses", SPEC_A, "is_active"]} initialValue={true} hidden>
+        <input />
+      </Form.Item>
+    </Form>
+  );
 }
 
 const ticked = (specimenId: number) =>
@@ -126,5 +137,207 @@ describe("useSurgicalReport — Update Diagnosis in a new report", () => {
     const payload = (SurgicalDiagnosisService.bulkSaveDraft as ReturnType<typeof vi.fn>).mock.calls[0][0];
     expect(payload.diagnoses[SPEC_A].is_active).toBe(true);
     expect(payload.diagnoses[SPEC_B].is_active).toBe(false);
+  });
+});
+
+describe("useSurgicalReport — a newer version saved by someone else", () => {
+  const bulkSave = SurgicalDiagnosisService.bulkSaveDraft as ReturnType<typeof vi.fn>;
+  const getDiagnoses = SurgicalDiagnosisService.getDiagnosesByCase as ReturnType<typeof vi.fn>;
+  const getCase = SurgicalCaseService.getCaseById as ReturnType<typeof vi.fn>;
+  const newerVersion = { response: { status: 412, data: { detail: "newer version" } } };
+  const openCase = (signers: unknown[] = []) => ({
+    ...signedCase([{ id: 1, status: "draft", signers }]),
+    status: "pending diagnosis",
+  });
+  const draft = (id: number, specimenId: number) => diag(id, specimenId, 1, "draft", "Original");
+  const text = (specimenId: number) => hook.form.getFieldValue(["diagnoses", specimenId, "diagnosis"]);
+  const type = (value: string) =>
+    act(() => hook.form.setFieldValue(["diagnoses", SPEC_A, "diagnosis"], value));
+
+  // Resolves with the outcome, or with the error the save rejected with.
+  const save = () => {
+    let done!: Promise<unknown>;
+    act(() => {
+      done = hook.handleSaveAsIndividualDraft().catch((e: unknown) => e);
+    });
+    return done;
+  };
+  const choose = async (label: string) => {
+    const button = await screen.findByRole("button", { name: label });
+    await act(async () => {
+      fireEvent.click(button);
+    });
+  };
+
+  beforeEach(async () => {
+    bulkSave.mockReset().mockResolvedValue({ latest_diagnosis_id: 5 });
+    vi.spyOn(message, "warning").mockImplementation(() => undefined as never);
+    vi.spyOn(message, "error").mockImplementation(() => undefined as never);
+    vi.spyOn(message, "success").mockImplementation(() => undefined as never);
+    await load([draft(3, SPEC_A), draft(4, SPEC_B)], []);
+    getCase.mockResolvedValue(openCase());
+  });
+  afterEach(() => {
+    act(() => Modal.destroyAll());
+    document.querySelectorAll(".ant-modal-root").forEach((n) => n.remove());
+    vi.restoreAllMocks();
+  });
+
+  it("sends which version it loaded, and the new one after each save", async () => {
+    getDiagnoses.mockResolvedValue([draft(8, SPEC_A), draft(7, SPEC_B)]);
+
+    await act(async () => expect(await save()).toBe("saved"));
+    await act(async () => expect(await save()).toBe("saved"));
+
+    expect(bulkSave.mock.calls.map(([payload]) => payload.base_diagnosis_id)).toEqual([4, 8]);
+  });
+
+  it("keeps what is typed while a save runs", async () => {
+    let finish!: (value: unknown) => void;
+    bulkSave.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    getDiagnoses.mockResolvedValue([draft(8, SPEC_A), draft(7, SPEC_B)]);
+
+    const done = save();
+    type("<p>typed meanwhile</p>");
+    await act(async () => {
+      finish({ latest_diagnosis_id: 8 });
+      expect(await done).toBe("saved");
+    });
+    expect(text(SPEC_A)).toBe("<p>typed meanwhile</p>");
+
+    await act(async () => expect(await save()).toBe("saved"));
+    expect(bulkSave.mock.calls[1][0]).toMatchObject({
+      base_diagnosis_id: 8,
+      diagnoses: { [SPEC_A]: { diagnosis: "<p>typed meanwhile</p>" } },
+    });
+    // Nothing typed during that one: the form follows the server.
+    expect(text(SPEC_A)).toBe("<p>diag 8</p>");
+  });
+
+  it("sends 0 for a case nobody has written yet", async () => {
+    getDiagnoses.mockResolvedValue([]);
+    await act(async () => {
+      await hook.refresh();
+    });
+    await act(async () => expect(await save()).toBe("saved"));
+
+    expect(bulkSave.mock.calls[0][0].base_diagnosis_id).toBe(0);
+  });
+
+  it("loads the newer version, with nothing left of the text typed here", async () => {
+    type("<p>mine</p>");
+    act(() => hook.form.setFieldValue(["diagnoses", SPEC_B, "diagnosis"], "<p>mine too</p>"));
+    bulkSave.mockRejectedValueOnce(newerVersion);
+    // The newer version says nothing about specimen B.
+    getDiagnoses.mockResolvedValue([draft(9, SPEC_A)]);
+
+    const done = save();
+    await choose("Load the newer version");
+
+    await act(async () => expect(await done).toBe("reloaded"));
+    expect(text(SPEC_A)).toBe("<p>diag 9</p>");
+    expect(text(SPEC_B)).toBeUndefined();
+    expect(bulkSave).toHaveBeenCalledTimes(1);
+    expect(hook.newerVersionExists).toBe(false);
+  });
+
+  it("can still save after the typed text was discarded", async () => {
+    type("<p>mine</p>");
+    await act(async () => {
+      await hook.discardEdits();
+    });
+    expect(text(SPEC_A)).toBe("<p>diag 3</p>");
+
+    await act(async () => expect(await save()).toBe("saved"));
+    expect(Object.keys(bulkSave.mock.calls[0][0].diagnoses)).toEqual([String(SPEC_A), String(SPEC_B)]);
+    expect(Object.keys(bulkSave.mock.calls[0][0].gross_descriptions)).toEqual([
+      String(SPEC_A), String(SPEC_B),
+    ]);
+  });
+
+  it("keeps the text and stays unsaved on Keep Editing", async () => {
+    type("<p>mine</p>");
+    bulkSave.mockRejectedValueOnce(newerVersion);
+
+    const done = save();
+    await choose("Keep Editing");
+
+    await act(async () => expect(await done).toBe(newerVersion));
+    expect(text(SPEC_A)).toBe("<p>mine</p>");
+    expect(hook.newerVersionExists).toBe(true);
+    // The dialog has said it; no error on top.
+    expect(message.error).not.toHaveBeenCalled();
+  });
+
+  it("replaces the newer version only when told to", async () => {
+    type("<p>mine</p>");
+    bulkSave.mockRejectedValueOnce(newerVersion);
+    getDiagnoses.mockResolvedValue([draft(9, SPEC_A)]);
+
+    const done = save();
+    await screen.findByRole("button", { name: "Replace it with mine" });
+    expect(bulkSave).toHaveBeenCalledTimes(1);
+    await choose("Replace it with mine");
+
+    await act(async () => expect(await done).toBe("saved"));
+    expect(bulkSave.mock.calls[1][0]).toMatchObject({
+      base_diagnosis_id: 9,
+      diagnoses: { [SPEC_A]: { diagnosis: "<p>mine</p>" } },
+    });
+  });
+
+  it("offers no overwrite at sign-out", async () => {
+    (SurgicalReportService.finalizeAndSnapshot as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      newerVersion,
+    );
+    const onReloaded = vi.fn();
+    let done!: Promise<boolean>;
+    act(() => {
+      done = hook.handleCompleteWorkflow(undefined, undefined, onReloaded);
+    });
+    await screen.findByRole("button", { name: "Load the newer version" });
+    expect(screen.queryByRole("button", { name: "Replace it with mine" })).not.toBeInTheDocument();
+    expect(
+      (SurgicalReportService.finalizeAndSnapshot as ReturnType<typeof vi.fn>).mock.calls[0][1],
+    ).toMatchObject({ base_diagnosis_id: 4 });
+
+    await choose("Load the newer version");
+    await act(async () => expect(await done).toBe(false));
+    expect(onReloaded).toHaveBeenCalled();
+  });
+
+  it("does not pass a failed save off as saved", async () => {
+    const failed = { response: { status: 423, data: { detail: "Waiting for approval." } } };
+    bulkSave.mockRejectedValueOnce(failed);
+
+    await act(async () => expect(await save()).toBe(failed));
+
+    expect(message.warning).toHaveBeenCalledWith(
+      expect.objectContaining({ content: "Waiting for approval." }),
+    );
+    expect(message.success).not.toHaveBeenCalled();
+  });
+
+  it("names the people whose signature came off", async () => {
+    const signer = (signed_at: string | null) => ({
+      user_id: 2, role: "primary", diagnosis_order: 1, signed_at,
+    });
+    const users = (await import("../../../services/userService")).default;
+    (users.getUsers as ReturnType<typeof vi.fn>).mockResolvedValue([{ id: 2, full_name: "Dr. Beta" }]);
+    getCase.mockResolvedValue(openCase([signer("2026-12-26T09:00:00")]));
+    await act(async () => {
+      await hook.refresh();
+    });
+
+    // The same signature is still there: nothing to say.
+    await act(async () => expect(await save()).toBe("saved"));
+    expect(message.warning).not.toHaveBeenCalled();
+
+    getCase.mockResolvedValue(openCase([signer(null)]));
+    await act(async () => expect(await save()).toBe("saved"));
+    expect(message.warning).toHaveBeenCalledWith(
+      expect.objectContaining({ content: expect.stringContaining("sign again: Dr. Beta") }),
+    );
+    (users.getUsers as ReturnType<typeof vi.fn>).mockResolvedValue([]);
   });
 });

@@ -42,4 +42,12 @@ export interface BulkSaveDraft {
   pathologists: PathologistAssignment[];
   signed_by_id?: number | null;
   global_revision_reason?: string | null;
+
+  /** Newest diagnosis row the page has loaded, 0 for none. The server answers
+   * 412 when someone has saved the case since. */
+  base_diagnosis_id?: number;
+}
+
+export interface BulkSaveResult {
+  latest_diagnosis_id?: number;
 }

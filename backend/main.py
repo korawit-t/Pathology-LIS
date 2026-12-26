@@ -77,6 +77,7 @@ from app.middleware.audit_middleware import AuditContextMiddleware
 from app.services.audit_service import register_audit_listeners
 from app.core.config import IS_PRODUCTION, settings
 from app.core.roles import INTERNAL_STAFF_ONLY
+from app.dependencies.auth import PAGE_USER_HEADER, SESSION_USER_CHANGED_HEADER
 from app.his_export.worker import run_forever as run_his_export_worker
 from app.scheduled_notifications.worker import run_forever as run_scheduled_notifications_worker
 from app.his_inbox.worker import run_forever as run_his_inbox_worker
@@ -206,8 +207,14 @@ app.add_middleware(
     allow_origins=origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "Accept", "X-Requested-With"],
-    expose_headers=["Content-Disposition"],
+    allow_headers=[
+        "Content-Type",
+        "Authorization",
+        "Accept",
+        "X-Requested-With",
+        PAGE_USER_HEADER,
+    ],
+    expose_headers=["Content-Disposition", SESSION_USER_CHANGED_HEADER],
 )
 
 # AuditContextMiddleware is added here so it runs after ProxyHeadersMiddleware

@@ -16,7 +16,24 @@ import { SystemSetting } from "../../../types/system";
 import dayjs from "dayjs";
 import logger from "../../../utils/logger";
 import { isStepUpRefusal } from "../../../components/auth/StepUpModal";
+import { getErrorDetail } from "../../../utils/errorHandler";
 import { compareSpecimenLabels } from "../../../utils/blockLabel";
+import {
+  SIGN_AGAIN_SECONDS,
+  clearedSignatures,
+  signAgainNotice,
+} from "../../../utils/clearedSignatures";
+import { askAboutNewerVersion } from "../utils/newerVersionDialog";
+
+type DiagnosisMode = "individual" | "integrated" | "clean";
+
+/** "reloaded": the pathologist took a colleague's newer version instead of
+ * saving, so the form now shows that and there is nothing left to save. A save
+ * that was refused or called off rejects, after saying why. */
+export type SaveOutcome = "saved" | "reloaded";
+
+const newestDiagnosisId = (rows: { id: number }[]) =>
+  Math.max(0, ...rows.map((d) => d.id));
 
 export const useSurgicalReport = (
   caseId: string | undefined,
@@ -64,8 +81,21 @@ export const useSurgicalReport = (
       return currentVal !== "signed";
     }) ?? false;
 
-  const fetchData = useCallback(async () => {
-    if (!caseId || caseId === "undefined") return;
+  // Which version of the report the form holds (see base_diagnosis_id).
+  const loadedVersion = useRef<number | undefined>(undefined);
+  // Someone saved a newer one and the pathologist chose to keep editing.
+  const [newerVersionExists, setNewerVersionExists] = useState(false);
+
+  // Resolves false when the case couldn't be loaded. `discardEdits` leaves
+  // nothing typed here behind: setFieldsValue merges, so a specimen the loaded
+  // version says nothing about would keep its text. `typedSince` is asked when
+  // the answer is in: true leaves the text alone, because something was typed
+  // while a save and this load were running.
+  const fetchData = useCallback(async ({
+    discardEdits = false,
+    typedSince,
+  }: { discardEdits?: boolean; typedSince?: () => boolean } = {}): Promise<boolean> => {
+    if (!caseId || caseId === "undefined") return false;
 
     setLoading(true);
     try {
@@ -234,11 +264,23 @@ export const useSurgicalReport = (
         });
       }
 
-      form.setFieldsValue(masterValues);
+      if (typedSince?.()) form.setFieldValue("global_pathologists", currentSigners);
+      else form.setFieldsValue(masterValues);
+      if (discardEdits) {
+        // Not resetFields(): it rebuilds these from the fields' numeric names
+        // as arrays with a gap for every id below the first specimen's, and
+        // the next save fails on the gaps.
+        form.setFieldValue("diagnoses", masterValues.diagnoses);
+        form.setFieldValue("gross_descriptions", masterValues.gross_descriptions);
+      }
+      loadedVersion.current = newestDiagnosisId(allFetchedDiags);
+      setNewerVersionExists(false);
       setViewMode("edit");
+      return true;
     } catch (error: any) {
       logger.error("Fetch error:", error);
       message.error(`โหลดข้อมูลล้มเหลว: ${error.message}`);
+      return false;
     } finally {
       setLoading(false);
     }
@@ -247,6 +289,10 @@ export const useSurgicalReport = (
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  // Takes no arguments, so it can be handed straight to an onClick.
+  const refresh = useCallback(() => fetchData(), [fetchData]);
+  const discardEdits = useCallback(() => fetchData({ discardEdits: true }), [fetchData]);
 
   // แจ้งเตือนเรื่อง Addendum แยกออกมา
   useEffect(() => {
@@ -292,7 +338,7 @@ export const useSurgicalReport = (
   };
 
   // --- 1. สำหรับกดปุ่ม Individual ---
-  const handleSaveAsIndividualDraft = async () => {
+  const handleSaveAsIndividualDraft = async (): Promise<SaveOutcome | undefined> => {
     if (!surgicalCase?.id || !surgicalCase.specimens) return;
     refuseIfNoSpecimenTicked();
 
@@ -306,82 +352,123 @@ export const useSurgicalReport = (
     );
 
     if (isCurrentlyCombined && hasCaseLevelDraft) {
-      Modal.confirm({
+      await confirmOrCancelSave({
         title: "สลับเป็นโหมดลงผลแยกชิ้น (Individual Mode)",
         content:
           "ระบบจะใช้ข้อมูลจากช่องแยกชิ้นเนื้อ และหยุดแสดงผลคำวินิจฉัยรวมเดิม ยืนยันหรือไม่?",
         okText: "ยืนยัน",
         cancelText: "ยกเลิก",
-        onOk: () => executeBulkSave("individual"),
       });
-    } else {
-      executeBulkSave("individual");
     }
+    return executeBulkSave("individual");
   };
+
+  // Resolves on OK. Cancel rejects like any other save that didn't happen, so
+  // the page doesn't call the text saved.
+  const confirmOrCancelSave = (config: Parameters<typeof Modal.confirm>[0]) =>
+    new Promise<void>((resolve, reject) => {
+      Modal.confirm({
+        ...config,
+        onOk: () => resolve(),
+        onCancel: () => reject(new Error("Save cancelled")),
+      });
+    });
 
   // --- 2. สำหรับกดปุ่ม Integrated ---
-  const handleSaveAsIntegratedDraft = async () => {
+  const handleSaveAsIntegratedDraft = async (): Promise<SaveOutcome | undefined> => {
     if (!surgicalCase?.id || !surgicalCase.specimens) return;
-    executeBulkSave("integrated");
+    return executeBulkSave("integrated");
   };
 
-  const handleSaveAsCleanDraft = async () => {
+  const handleSaveAsCleanDraft = async (): Promise<SaveOutcome | undefined> => {
     if (!surgicalCase?.id || !surgicalCase.specimens) return;
     // ถ้าเดิมเป็น Individual แล้วจะสลับมา Clean อาจจะเพิ่ม Modal ถามแบบเดียวกันได้
     // แต่ถ้ากด Save ในโหมดเดิมอยู่แล้ว ให้ Execute ได้เลย
-    executeBulkSave("clean");
+    return executeBulkSave("clean");
   };
 
   // --- 3. ฟังก์ชันกลาง (หัวใจหลัก) ---
-  const executeBulkSave = async (
-    mode: "individual" | "integrated" | "clean",
-  ) => {
+  const executeBulkSave = async (mode: DiagnosisMode): Promise<SaveOutcome> => {
     // 1. เช็คว่ามีข้อมูล "ข้ามโหมด" ค้างอยู่หรือไม่
     const hasCaseData = form.getFieldValue("case_diagnosis_text");
     const hasSpecimenData = Object.values(
       form.getFieldValue("diagnoses") || {},
-    ).some((d: SurgicalDiagnosis) => d.diagnosis && d.diagnosis.trim() !== "");
+    ).some((d: SurgicalDiagnosis | undefined) => !!d?.diagnosis?.trim());
 
     // 2. ถ้าจะเซฟโหมด Individual แต่มีข้อมูล Case level อยู่
     if (mode === "individual" && hasCaseData && hasCaseData !== "<p></p>") {
-      Modal.confirm({
+      await confirmOrCancelSave({
         title: "Confirm Switch to Individual",
         content:
           "You have saved diagnosis text in Integrated/Clean mode. Saving as Individual will clear that text. Continue?",
-        onOk: () => proceedWithSave(mode),
       });
-      return;
     }
 
     // 3. ถ้าจะเซฟโหมด Integrated/Clean แต่มีข้อมูล Individual รายชิ้นอยู่
     if ((mode === "integrated" || mode === "clean") && hasSpecimenData) {
-      Modal.confirm({
+      await confirmOrCancelSave({
         title: "Confirm Switch to Combined Mode",
         content:
           "You have saved diagnosis text in Individual mode. Saving as Combined will clear that text. Continue?",
-        onOk: () => proceedWithSave(mode),
       });
-      return;
     }
 
     // 4. ถ้าไม่มีข้อมูลข้ามโหมด หรือกดยืนยันแล้ว ให้เซฟตามปกติ
-    proceedWithSave(mode);
+    return proceedWithSave(mode);
+  };
+
+  // Posts the form as a draft. When a colleague has saved the case since this
+  // page loaded it, the pathologist decides whose text stays.
+  const postDraft = async (mode: DiagnosisMode): Promise<SaveOutcome> => {
+    for (;;) {
+      try {
+        const saved = await SurgicalDiagnosisService.bulkSaveDraft(
+          prepareBulkSavePayload({
+            form,
+            surgicalCase,
+            diagnosisMode: mode,
+            user,
+            baseDiagnosisId: loadedVersion.current,
+          }),
+        );
+        loadedVersion.current = saved?.latest_diagnosis_id ?? loadedVersion.current;
+        setNewerVersionExists(false);
+        return "saved";
+      } catch (error: any) {
+        if (error?.response?.status !== 412) throw error;
+        setNewerVersionExists(true);
+        const choice = await askAboutNewerVersion({ canOverwrite: true });
+        if (choice === "load" && (await fetchData({ discardEdits: true }))) return "reloaded";
+        if (choice !== "overwrite") throw error;
+        loadedVersion.current = newestDiagnosisId(
+          await SurgicalDiagnosisService.getDiagnosesByCase(Number(caseId)),
+        );
+      }
+    }
+  };
+
+  const sayWhoSignsAgain = (before: { user_id: number; signed_at?: string | null }[]) => {
+    const cleared = clearedSignatures(before, form.getFieldValue("global_pathologists"));
+    if (cleared.length === 0) return;
+    message.warning({
+      content: signAgainNotice(cleared, pathologists),
+      key: "sign-again",
+      duration: SIGN_AGAIN_SECONDS,
+    });
   };
 
   // แยก Logic การเซฟจริงออกมาเป็นฟังก์ชันย่อย
-  const proceedWithSave = async (
-    mode: "individual" | "integrated" | "clean",
-  ) => {
+  const proceedWithSave = async (mode: DiagnosisMode): Promise<SaveOutcome> => {
+    const formText = () =>
+      JSON.stringify(prepareBulkSavePayload({ form, surgicalCase, diagnosisMode: mode, user }));
     setLoading(true);
     try {
-      const bulkPayload = prepareBulkSavePayload({
-        form,
-        surgicalCase,
-        diagnosisMode: mode,
-        user,
-      });
-
-      await SurgicalDiagnosisService.bulkSaveDraft(bulkPayload as unknown as Record<string, unknown>);
+      const sent = formText();
+      const signersBefore = form.getFieldValue("global_pathologists");
+      if ((await postDraft(mode)) === "reloaded") {
+        void handlePreviewPDF();
+        return "reloaded";
+      }
 
       setDiagnosisMode(mode);
       // Use setFields with touched:false so onValuesChange is NOT fired,
@@ -389,14 +476,23 @@ export const useSurgicalReport = (
       form.setFields([{ name: "diagnosis_mode", value: mode, touched: false }]);
 
       message.success({ content: `บันทึกร่างแบบ ${mode.toUpperCase()} เรียบร้อยแล้ว`, key: "save-draft", duration: 2 });
-      await fetchData();
-      await handlePreviewPDF();
+      await fetchData({ typedSince: () => formText() !== sent });
+      sayWhoSignsAgain(signersBefore);
+      // Not waited for: Sign Off goes on as soon as the text is saved.
+      void handlePreviewPDF();
+      return "saved";
     } catch (error: any) {
-      if (error?.response?.status === 423) {
-        message.warning("Case is locked — slides dispatched for external consultation. Upload the consult PDF to unlock.");
-      } else {
-        message.error("บันทึกล้มเหลว: " + error.message);
+      const status = error?.response?.status;
+      if (status === 423) {
+        message.warning({ content: getErrorDetail(error) ?? "Case is locked.", duration: 6 });
+      } else if (status !== 412) {
+        // 412: the dialog has explained it.
+        message.error({
+          content: `บันทึกล้มเหลว: ${getErrorDetail(error) ?? error.message}`,
+          duration: 6,
+        });
       }
+      throw error;
     } finally {
       setLoading(false);
     }
@@ -411,7 +507,7 @@ export const useSurgicalReport = (
     has_critical?: boolean;
     is_pending?: boolean;
     pending_reason?: string;
-  }, successMessage?: string) => {
+  }, successMessage?: string, onReloaded?: () => void) => {
     if (!surgicalCase?.id) return false;
     setLoading(true);
 
@@ -437,6 +533,7 @@ export const useSurgicalReport = (
         surgicalCase,
         diagnosisMode,
         user, // 🚩 อย่าลืมส่ง user เข้าไปด้วย (ถ้าใน Interface ใหม่ต้องการใช้หา default pathologist)
+        baseDiagnosisId: loadedVersion.current,
         finalizeData,
       });
 
@@ -460,6 +557,12 @@ export const useSurgicalReport = (
       // กรณี Form validate ไม่ผ่าน (ลืมกรอกช่องแดง)
       if (error.errorFields) {
         message.error("กรุณากรอกข้อมูลที่จำเป็นให้ครบถ้วน");
+      } else if (error.response?.status === 412) {
+        setNewerVersionExists(true);
+        if ((await askAboutNewerVersion({ canOverwrite: false })) === "load") {
+          await fetchData({ discardEdits: true });
+          onReloaded?.();
+        }
       } else if (isStepUpRefusal(error)) {
         // The prompt was put up and closed (see StepUpGate) — the detail here
         // is the server's marker, not something to show a pathologist.
@@ -534,16 +637,14 @@ export const useSurgicalReport = (
     }
     addendumDraftSave.current ??= (async () => {
       try {
-        await SurgicalDiagnosisService.bulkSaveDraft(
-          prepareBulkSavePayload({ form, surgicalCase, diagnosisMode, user }) as unknown as Record<string, unknown>,
-        );
+        if ((await postDraft(diagnosisMode)) === "reloaded") return false;
         message.success({ content: "บันทึกร่าง Addendum แล้ว", key: "save-draft", duration: 2 });
         await fetchData();
         return true;
       } catch (error) {
-        // The service rethrows the server's detail as a plain string.
+        const detail = getErrorDetail(error);
         message.error(
-          `บันทึกร่าง Addendum ไม่สำเร็จ จึงยังแก้ไขไม่ได้${typeof error === "string" ? `: ${error}` : ""}`,
+          `บันทึกร่าง Addendum ไม่สำเร็จ จึงยังแก้ไขไม่ได้${detail ? `: ${detail}` : ""}`,
         );
         return false;
       } finally {
@@ -564,6 +665,7 @@ export const useSurgicalReport = (
     viewMode,
     isLocked,
     isAwaitingApproval,
+    newerVersionExists,
     isFirstEntry,
     hasOriginalSigned,
     settings,
@@ -576,7 +678,8 @@ export const useSurgicalReport = (
     handleSaveAsIntegratedDraft,
     handleSaveAsCleanDraft,
     handlePreviewPDF,
-    refresh: fetchData,
+    refresh,
+    discardEdits,
     handleCompleteWorkflow,
     ensureAddendumDraft,
   };

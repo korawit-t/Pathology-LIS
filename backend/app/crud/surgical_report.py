@@ -1,4 +1,4 @@
-from app.crud.surgical_diagnosis import bulk_save_draft_orchestrator
+from app.crud.surgical_diagnosis import assert_draft_unchanged, bulk_save_draft_orchestrator
 from app.crud import outlab_consult_request as consult_crud
 from app.crud.surgical_report_builder import prepare_report_data, render_snapshot_images
 from app.crud.report_images import surgical_images_snapshot
@@ -354,6 +354,11 @@ def finalize_and_snapshot_orchestrator(
             report_draft_result = bulk_save_draft_orchestrator(db, data, current_user_id)
             db.flush()
             if isinstance(report_draft_result, dict):
+                # The save above has committed. What gets signed below is the
+                # text it wrote, not one somebody saved in between.
+                assert_draft_unchanged(
+                    db, case_id, report_draft_result.get("latest_diagnosis_id")
+                )
                 current_order_no = report_draft_result.get("order")
             else:
                 current_order_no = getattr(report_draft_result, "current_order_no", None)

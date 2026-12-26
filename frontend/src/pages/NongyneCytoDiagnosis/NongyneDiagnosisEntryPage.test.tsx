@@ -276,6 +276,23 @@ describe("NongyneDiagnosisEntryPage", () => {
         .mock.calls[0];
       expect(payload.signers).toEqual(signers);
     });
+
+    it("says whose signature came off when the server clears one", async () => {
+      const signer = (signed_at: string | null) => [
+        { user_id: 42, role: "co-sign pathologist", signed_at },
+      ];
+      mockGetById.mockResolvedValue(makeCaseData({ specimen_type: "Fluid" }));
+      await setup(signer("2026-08-20T09:30:00"), {}, { diagnosis: "NILM" });
+      expect(await screen.findByText("SIGNED")).toBeInTheDocument();
+      const after = { id: 900, status: "draft", diagnosis: "NILM", signers: signer(null) };
+      (NongyneDiagnosisService.update as ReturnType<typeof vi.fn>).mockResolvedValueOnce(after);
+      (NongyneDiagnosisService.getByCaseId as ReturnType<typeof vi.fn>).mockResolvedValue([after]);
+
+      fireEvent.click(screen.getByRole("button", { name: /Save Draft/i }));
+
+      expect(await screen.findByText(/sign again: Dr\. Somsak/)).toBeInTheDocument();
+      expect(await screen.findByText("PENDING")).toBeInTheDocument();
+    });
   });
 
   it("does not render an empty gallery header when no image is flagged show_in_report", async () => {

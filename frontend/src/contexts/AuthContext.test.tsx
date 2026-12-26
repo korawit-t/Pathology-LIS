@@ -6,6 +6,7 @@ import { useAuth } from "../hooks/useAuth";
 import AuthService from "../services/authService";
 import SystemSettingService from "../services/systemSettingService";
 import api from "../services/httpClient";
+import { pageUser, setPageUser } from "../services/authSession";
 
 vi.mock("../services/authService");
 vi.mock("../services/systemSettingService");
@@ -33,9 +34,10 @@ vi.mock("../services/httpClient", () => ({
 const mockedStatus = AuthService.getMfaStatus as unknown as ReturnType<typeof vi.fn>;
 
 const Probe = () => {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   return (
     <div>
+      <button onClick={logout}>log out</button>
       <span data-testid="username">{user?.username ?? "nobody"}</span>
       <span data-testid="overdue">{String(user?.mfa_setup_required)}</span>
       <span data-testid="days">{String(user?.mfa_setup_due_in_days)}</span>
@@ -190,5 +192,49 @@ describe("AuthContext — idle sessions", () => {
     // Three minutes of typing.
     expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).toEqual(Array(3).fill("/users/me"));
     expect(username()).toBe("alice");
+  });
+});
+
+describe("AuthContext — the browser is shared by its tabs", () => {
+  const store = (id: number, username: string) => {
+    localStorage.setItem("user", JSON.stringify({ id, username }));
+    localStorage.setItem("roles", JSON.stringify(["pathologist"]));
+  };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    setPageUser(null);
+    (SystemSettingService.getPublicSettings as unknown as ReturnType<typeof vi.fn>)
+      .mockResolvedValue({ idle_timeout_minutes: 10, idle_warning_minutes: 1 });
+    mockedStatus.mockResolvedValue({ data: { setup_overdue: false, setup_due_in_days: null } });
+  });
+  const open = async () => {
+    store(1, "alice");
+    renderProvider();
+    await waitFor(() => expect(screen.getByTestId("username")).toHaveTextContent("alice"));
+  };
+
+  it("remembers who the page was loaded for", async () => {
+    await open();
+    expect(pageUser()).toBe(1);
+  });
+
+  it("signs out the session on log out", async () => {
+    await open();
+    fireEvent.click(screen.getByText("log out"));
+
+    expect(api.post).toHaveBeenCalledWith("/auth/logout");
+    expect(localStorage.getItem("user")).toBeNull();
+    expect(pageUser()).toBeNull();
+  });
+
+  it("does not sign out the person who has signed in in another tab since", async () => {
+    await open();
+    store(2, "bob");
+    fireEvent.click(screen.getByText("log out"));
+
+    expect(screen.getByTestId("username")).toHaveTextContent("nobody");
+    expect(api.post).not.toHaveBeenCalledWith("/auth/logout");
+    expect(JSON.parse(localStorage.getItem("user")!).username).toBe("bob");
   });
 });

@@ -21,6 +21,11 @@ import type {
 import logger from "../../../utils/logger";
 import { getErrorDetail } from "../../../utils/errorHandler";
 import { isStepUpRefusal } from "../../../components/auth/StepUpModal";
+import {
+  SIGN_AGAIN_SECONDS,
+  clearedSignatures,
+  signAgainNotice,
+} from "../../../utils/clearedSignatures";
 
 type GyneSigner = {
   user_id: number;
@@ -248,6 +253,23 @@ export function useGyneDiagnosisData(
     return values;
   }, []);
 
+  // The server takes signatures off when the text they were given to changes.
+  // Shows whose, and stops the form from listing them as signed.
+  const showClearedSignatures = useCallback(
+    (saved: GyneDiagnosisResponse | undefined) => {
+      const cleared = clearedSignatures(diagnosis?.signers, saved?.signers);
+      if (!saved || cleared.length === 0) return;
+      setDiagnosis(saved);
+      form.setFieldValue("signers", saved.signers);
+      message.warning({
+        content: signAgainNotice(cleared, pathologists),
+        key: "sign-again",
+        duration: SIGN_AGAIN_SECONDS,
+      });
+    },
+    [diagnosis, form, message, pathologists],
+  );
+
   // Draft save for the main form: dispatches to reviseReport / updateDiagnosis
   // / createInitial depending on whether a diagnosis exists and whether we're
   // in revision mode. No try/catch/message here — the caller keeps its own,
@@ -268,7 +290,7 @@ export function useGyneDiagnosisData(
         await GyneDiagnosisService.reviseReport(diagnosis.id, values);
         return { mode: "revise" as const };
       } else if (diagnosis) {
-        await GyneDiagnosisService.updateDiagnosis(diagnosis.id, values);
+        showClearedSignatures(await GyneDiagnosisService.updateDiagnosis(diagnosis.id, values));
         return { mode: "update" as const };
       } else {
         await GyneDiagnosisService.createInitial({
@@ -278,7 +300,7 @@ export function useGyneDiagnosisData(
         return { mode: "create" as const };
       }
     },
-    [caseId, diagnosis, sanitizeSigners],
+    [caseId, diagnosis, sanitizeSigners, showClearedSignatures],
   );
 
   // Narrower persistence used only by the Preview PDF action: unlike
@@ -289,10 +311,10 @@ export function useGyneDiagnosisData(
     async (values: GyneDiagnosisUpdate, isRevision: boolean) => {
       if (diagnosis && !isRevision) {
         sanitizeSigners(values);
-        await GyneDiagnosisService.updateDiagnosis(diagnosis.id, values);
+        showClearedSignatures(await GyneDiagnosisService.updateDiagnosis(diagnosis.id, values));
       }
     },
-    [diagnosis, sanitizeSigners],
+    [diagnosis, sanitizeSigners, showClearedSignatures],
   );
 
   // Sign-off / finalize: builds the updated signers array (require-all-sign,
@@ -366,10 +388,14 @@ export function useGyneDiagnosisData(
           quality_comment: comment?.trim() || undefined,
         });
         if (diagnosis) {
-          await GyneDiagnosisService.updateDiagnosis(diagnosis.id, {
+          const saved = await GyneDiagnosisService.updateDiagnosis(diagnosis.id, {
             signers: updatedSigners,
           });
-          setDiagnosis({ ...diagnosis, signers: updatedSigners });
+          // What the server has on record, not what this page listed: someone
+          // else's signature may have come off since it was opened.
+          const onRecord = saved?.signers ?? updatedSigners;
+          setDiagnosis({ ...diagnosis, signers: onRecord });
+          if (isRequireAllSign) allSigned = onRecord.every((s) => !!s.signed_at);
         }
 
         if (allSigned) {

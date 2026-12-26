@@ -3,6 +3,7 @@ import { message } from "antd";
 
 import api from "./httpClient";
 import { registerStepUpPrompt } from "./stepUpBroker";
+import { registerUserChangedHandler, setPageUser } from "./authSession";
 
 const stepUpRefusal = (config: InternalAxiosRequestConfig) =>
   Object.assign(new Error("Request failed with status code 403"), {
@@ -106,5 +107,56 @@ describe("httpClient step-up handling", () => {
     await expect(api.post("/users/1/mfa/reset")).rejects.toMatchObject({
       __stepUpHandled: true,
     });
+  });
+});
+
+describe("httpClient — whose page is asking", () => {
+  const changed = vi.fn();
+  beforeEach(() => {
+    changed.mockReset();
+    registerUserChangedHandler(changed);
+  });
+  afterEach(() => {
+    setPageUser(null);
+    registerUserChangedHandler(null);
+    delete api.defaults.adapter;
+  });
+  const answer = (status: number, headers: Record<string, string> = {}) => {
+    api.defaults.adapter = async (config) => {
+      throw Object.assign(new Error(String(status)), {
+        config,
+        response: { status, headers, data: { detail: "no" } },
+      });
+    };
+  };
+
+  it("names the user the page was loaded for, and nobody before sign-in", async () => {
+    const sent: unknown[] = [];
+    api.defaults.adapter = async (config) => {
+      sent.push(config.headers.get("X-Page-User") ?? null);
+      return { status: 200, statusText: "OK", data: {}, headers: {}, config };
+    };
+
+    await api.get("/users/me");
+    setPageUser(7);
+    await api.get("/users/me");
+
+    expect(sent).toEqual([null, "7"]);
+  });
+
+  it("reports a session that belongs to someone else, and still fails the request", async () => {
+    answer(409, { "x-session-user-changed": "1" });
+
+    await expect(api.put("/gyne-diagnosis/1", {})).rejects.toMatchObject({
+      response: { status: 409 },
+    });
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves any other 409 to the page", async () => {
+    answer(409);
+
+    await expect(api.post("/x", {})).rejects.toMatchObject({ response: { status: 409 } });
+    expect(changed).not.toHaveBeenCalled();
   });
 });
