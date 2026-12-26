@@ -26,6 +26,8 @@ interface NongyneDiagnosisToolbarProps {
   isFinalized: boolean;
   isFormMode: boolean;
   isFinalizeLocked: boolean;
+  /** Signing out takes a pathologist (canSignOutNongyne). */
+  canSignOut: boolean;
   hasDiagnosis: boolean;
   activeReportId: number | null;
   submitting: boolean;
@@ -50,6 +52,7 @@ const NongyneDiagnosisToolbar: React.FC<NongyneDiagnosisToolbarProps> = ({
   isFinalized,
   isFormMode,
   isFinalizeLocked,
+  canSignOut,
   hasDiagnosis,
   activeReportId,
   submitting,
@@ -176,16 +179,18 @@ const NongyneDiagnosisToolbar: React.FC<NongyneDiagnosisToolbarProps> = ({
             </Button>
 
             {(!isFinalized || isAddendumMode || isConsultEditorLocked) && hasDiagnosis && (
-              <Button
-                type="primary"
-                icon={<CheckCircleOutlined />}
-                loading={submitting}
-                disabled={isFinalizeLocked}
-                onClick={onFinalizeClick}
-                style={{ background: "#cf1322", border: "none" }}
-              >
-                Sign-off
-              </Button>
+              <Tooltip title={canSignOut ? undefined : "Only a pathologist can sign off a non-gyne report"}>
+                <Button
+                  type="primary"
+                  icon={<CheckCircleOutlined />}
+                  loading={submitting}
+                  disabled={isFinalizeLocked || !canSignOut}
+                  onClick={onFinalizeClick}
+                  style={canSignOut ? { background: "#cf1322", border: "none" } : undefined}
+                >
+                  Sign-off
+                </Button>
+              </Tooltip>
             )}
           </>
         )}

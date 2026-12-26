@@ -4,6 +4,7 @@ from sqlalchemy import Date, case as sql_case, func, or_, cast, and_, literal, s
 from fastapi import HTTPException, status
 from datetime import datetime
 from app.utils.time import local_now
+from app.enums.case_states import is_content_locked
 from app.models.nongyne_cyto_case import NongyneCytologyCase
 from app.models.nongyne_diagnosis import NongyneDiagnosis
 from app.models.nongyne_cyto_stain import NongyneCytologyStain
@@ -14,6 +15,7 @@ from app.schemas.nongyne_cyto_case import NongyneCytologyCaseCreate, NongyneCyto
 from app.crud import cyto_path_correlation as cyto_path_qc
 from app.crud.nongyne_diagnosis import verify_signers_on_save
 from app.utils.case_patch_guard import take_status
+from app.utils.diagnosis_lock import closed_case_error
 from app.utils.number_lock import lock_number_series
 
 
@@ -370,9 +372,21 @@ def send_nongyne_to_pathologist(
     ledger the one moment when the screening diagnosis is still the
     cytotechnologist's own words.
     """
-    db_obj = db.query(NongyneCytologyCase).filter(NongyneCytologyCase.id == case_id).first()
+    # Locked so a sign-out landing at the same moment can't be overwritten below.
+    db_obj = (
+        db.query(NongyneCytologyCase)
+        .filter(NongyneCytologyCase.id == case_id)
+        .populate_existing()
+        .with_for_update(of=NongyneCytologyCase)
+        .first()
+    )
     if not db_obj:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Case not found")
+    # The hand-off changes the status and the signatories. On a case that is
+    # published, cancelled or with the approver, that re-opens its signed
+    # diagnosis for editing.
+    if db_obj.is_cancelled or is_content_locked(db_obj.status, "nongyne"):
+        raise closed_case_error(db_obj, "It can't be sent to a pathologist again.")
 
     db_obj.pathologist_id = pathologist_id
     if not db_obj.cytotechnologist_id:

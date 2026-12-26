@@ -34,7 +34,7 @@ from app.dependencies.auth import (
 )
 from app.models.user import User
 from app.models.nongyne_cyto_report import NongyneCytoReport
-from app.core.roles import CAN_WRITE_NONGYNE_CYTO_REPORT, CAN_READ_NONGYNE_CYTO_REPORT, CAN_READ_UNRELEASED_WORK
+from app.core.roles import CAN_SIGN_OUT_NONGYNE_CYTO, CAN_READ_NONGYNE_CYTO_REPORT, CAN_READ_UNRELEASED_WORK
 from pydantic import BaseModel
 from app.crud.report_archive import get_nongyne_archive
 from app.schemas.archive import ArchivePage
@@ -141,7 +141,7 @@ def read_nongyne_archive(
     response_model=NongyneCytoReportResponse,
     # Publishing is not reversible, so it re-checks the second factor even on a
     # browser trusted at login. No-op for users without MFA.
-    dependencies=[Depends(CAN_WRITE_NONGYNE_CYTO_REPORT), Depends(require_step_up)],
+    dependencies=[Depends(CAN_SIGN_OUT_NONGYNE_CYTO), Depends(require_step_up)],
 )
 def publish_report(
     case_id: int,

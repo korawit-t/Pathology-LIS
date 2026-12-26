@@ -50,6 +50,7 @@ import NongyneFinalizedResultCard from "./components/NongyneFinalizedResultCard"
 import NongyneCytologyImageCaptureModal from "./components/NongyneCytologyImageCaptureModal";
 import logger from "../../utils/logger";
 import { getErrorDetail } from "../../utils/errorHandler";
+import { canSignOutNongyne } from "../../constants/roles.constants";
 import CytoCorrelationManager from "../../components/CytoCorrelationManager";
 import CytoPathConcordanceCard from "../../components/CytoPathConcordanceCard";
 import DiagnosticTemplateSystem from "../Pathologist/SurgicalDiagnosticTemplate/DiagnosticTemplateSystem";
@@ -494,6 +495,7 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
         isFinalized={isFinalized}
         isFormMode={isFormMode}
         isFinalizeLocked={isFinalizeLocked}
+        canSignOut={canSignOutNongyne(currentUser?.roles)}
         hasDiagnosis={!!diagnosis}
         activeReportId={activeReportId}
         submitting={submitting}

@@ -457,7 +457,7 @@ async def upload_outlab_test_result(
     case_id: int,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    current_user: Any = Depends(get_current_user),
+    current_user: Any = Depends(CAN_UPLOAD_OUTLAB_RESULT),
 ):
     case = crud.get_gyne_case(db, case_id=case_id)
     if not case:
@@ -465,12 +465,23 @@ async def upload_outlab_test_result(
     assert_hospital_scoped_access(current_user, case.hospital_id)
     if not case.is_out_lab:
         raise HTTPException(status_code=400, detail="This case is not flagged as an outlab test.")
+    if case.is_cancelled:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Case {case.accession_no} has been cancelled, so its out-lab result can't be changed.",
+        )
+    # Replacing the PDF deletes the one the clinician can already open and takes
+    # the sign-off away, so once approved it takes a role that could approve it.
+    # Same rule as the molecular PDF (_guard_finalized).
+    if case.outlab_result_approved_at and not CAN_APPROVE_OUTLAB_RESULT.allows(current_user):
+        raise HTTPException(
+            status_code=403,
+            detail="This result has been approved. A pathologist has to replace the PDF now.",
+        )
 
     data, ext = validate_and_sanitize(file, allowed="pdf")
 
     old_file = resolve_stored_file(case.out_lab_result_pdf_path)
-    if old_file:
-        os.remove(old_file)
 
     unique_filename = f"{uuid.uuid4()}.{ext}"
     try:
@@ -481,6 +492,9 @@ async def upload_outlab_test_result(
     updated = crud.set_outlab_test_result_file(db, case, file_path)
     # A (re-)uploaded PDF always needs fresh pathologist sign-off.
     crud.clear_outlab_result_approval(db, updated)
+    # Last, so a failed save leaves the previous result in place.
+    if old_file:
+        os.remove(old_file)
     return updated
 
 

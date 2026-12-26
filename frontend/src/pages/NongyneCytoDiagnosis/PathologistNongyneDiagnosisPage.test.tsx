@@ -102,7 +102,7 @@ const makeHookReturn = (overrides: Record<string, unknown> = {}) => ({
   descMap: {},
   setDescMap: vi.fn(),
   allUsers: [],
-  currentUser: null,
+  currentUser: { id: 9, roles: ["pathologist"] },
   loading: false,
   setLoading: vi.fn(),
   submitting: false,
@@ -237,6 +237,16 @@ describe("PathologistNongyneDiagnosisPage", () => {
       expect(fetchDiagnosis).toHaveBeenCalledWith(false, false);
       expect(await screen.findByTestId("mock-sign-off")).toBeInTheDocument();
     });
+
+    it.each([["lab_manager"], ["cytotechnologist"]])(
+      "keeps the button off for a %s, who can still save the draft",
+      (role) => {
+        renderWithFilledForm(withDiagnosis({ currentUser: { id: 9, roles: [role] } }));
+
+        expect(screen.getByRole("button", { name: /Sign-off/i })).toBeDisabled();
+        expect(screen.getByRole("button", { name: /Save Draft/i })).toBeEnabled();
+      },
+    );
 
     it("picks up edits made since the last manual Save Draft", async () => {
       const saveDraft = vi.fn().mockResolvedValue({ isCreate: false });

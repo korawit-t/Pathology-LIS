@@ -219,15 +219,17 @@ class TestRequireAllSignatures:
         self, db, user, as_user, kind
     ):
         make_system_setting(db, require_all_gyne_sign=True, require_all_non_gyne_sign=True)
-        cyto, path = user("cytotechnologist"), user("pathologist")
-        client = as_user(cyto)
+        # Whoever may sign it out: a non-gyne report takes a pathologist.
+        signing = user("cytotechnologist" if kind == "gyne" else "pathologist")
+        path = user("pathologist")
+        client = as_user(signing)
 
-        for signers in ([{"user_id": cyto.id, "role": "cytotechnologist"}], []):
-            case = self._case(db, kind, cyto, path)
+        for signers in ([{"user_id": signing.id, "role": "cytotechnologist"}], []):
+            case = self._case(db, kind, signing, path)
             r = client.post(f"/{kind}-cyto-reports/{case.id}/publish", json={"signers": signers})
             assert r.status_code == 409, r.text
             assert path.full_name in r.json()["detail"]
-            assert cyto.full_name not in r.json()["detail"]
+            assert signing.full_name not in r.json()["detail"]
 
     @pytest.mark.parametrize("kind", ["gyne", "nongyne"])
     def test_cytology_with_nobody_listed_is_refused(self, db, user, as_user, kind):

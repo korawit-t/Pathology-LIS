@@ -15,6 +15,8 @@ from app.schemas.gyne_cyto_stain import (
     GyneStainResponse,
     GyneStainCreate,
     GyneStainUpdate,
+    GyneStainRunListResponse,
+    GyneStainRunResponse,
 )
 from app.models.gyne_cyto_stain import GyneStainRun, GyneStainRunDetail, GyneCytologyStain
 from app.models.gyne_cyto_case import GyneCytologyCase
@@ -72,7 +74,7 @@ def update_stain_status(
 
 
 # 🚩 6. ยืนยันการส่งย้อมแบบกลุ่ม (Create Batch Run)
-@router.post("/runs")
+@router.post("/runs", response_model=GyneStainRunResponse)
 def create_gyne_stain_run(
     obj_in: GyneStainRunCreate,
     db: Session = Depends(get_db),
@@ -96,7 +98,7 @@ def create_gyne_stain_run(
     )
 
 
-@router.get("/runs")
+@router.get("/runs", response_model=GyneStainRunListResponse)
 def read_runs(db: Session = Depends(get_db), skip: int = 0, limit: int = 20):
     total = db.query(GyneStainRun).count()
     items = crud.get_all_stain_runs(db, skip=skip, limit=limit)

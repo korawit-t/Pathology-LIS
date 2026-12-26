@@ -12,6 +12,7 @@ import {
   Upload,
   Select,
   Alert,
+  Tooltip,
   message,
 } from "antd";
 import type { UploadFile } from "antd/es/upload/interface";
@@ -35,6 +36,9 @@ import UserService from "../../../services/userService";
 import type { GyneCytologyCase } from "../../../types/gyne-cytology";
 import dayjs from "dayjs";
 import logger from "../../../utils/logger";
+import { getErrorDetail } from "../../../utils/errorHandler";
+import { useAuth } from "../../../hooks/useAuth";
+import { canApproveOutlabResult } from "../../../constants/roles.constants";
 
 const { Text, Title } = Typography;
 const { Dragger } = Upload;
@@ -73,7 +77,7 @@ const UploadResultModal: React.FC<UploadModalProps> = ({ open, caseData, onClose
       onClose();
     } catch (err) {
       logger.error("Upload outlab test result error", err);
-      message.error("อัปโหลดล้มเหลว กรุณาลองใหม่");
+      message.error(getErrorDetail(err) ?? "อัปโหลดล้มเหลว กรุณาลองใหม่");
     } finally {
       setUploading(false);
     }
@@ -229,6 +233,8 @@ const AssignPathologistModal: React.FC<AssignPathologistModalProps> = ({ open, c
 // ── Main Page ─────────────────────────────────────────────────────────────────
 
 const OutlabTestQueuePage: React.FC = () => {
+  const { user } = useAuth();
+  const canReplaceApproved = canApproveOutlabResult(user?.roles);
   const [pendingCases, setPendingCases] = useState<GyneCytologyCase[]>([]);
   const [uploadedCases, setUploadedCases] = useState<GyneCytologyCase[]>([]);
   const [pendingTotal, setPendingTotal] = useState(0);
@@ -391,16 +397,27 @@ const OutlabTestQueuePage: React.FC = () => {
       title: "Action",
       key: "action",
       width: 200,
-      render: (c: GyneCytologyCase) => (
-        <Space>
-          <Button type="primary" ghost icon={<FilePdfOutlined />} loading={viewLoadingId === c.id} onClick={() => handleViewPDF(c)}>
-            View PDF
-          </Button>
-          <Button icon={<CloudUploadOutlined />} size="small" onClick={() => setUploadModal({ open: true, case: c })}>
-            Re-upload
-          </Button>
-        </Space>
-      ),
+      render: (c: GyneCytologyCase) => {
+        // Re-uploading deletes the approved PDF and takes its approval away.
+        const locked = !!c.outlab_result_approved_at && !canReplaceApproved;
+        return (
+          <Space>
+            <Button type="primary" ghost icon={<FilePdfOutlined />} loading={viewLoadingId === c.id} onClick={() => handleViewPDF(c)}>
+              View PDF
+            </Button>
+            <Tooltip title={locked ? "Approved. Only a pathologist can replace this PDF now" : undefined}>
+              <Button
+                icon={<CloudUploadOutlined />}
+                size="small"
+                disabled={locked}
+                onClick={() => setUploadModal({ open: true, case: c })}
+              >
+                Re-upload
+              </Button>
+            </Tooltip>
+          </Space>
+        );
+      },
     },
   ];
 
