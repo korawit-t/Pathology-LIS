@@ -1,7 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from typing import List, Optional, Literal
-from html.parser import HTMLParser
 import json
 import re
 
@@ -15,27 +14,11 @@ from app.core.prompts import get_report_gen_prompt
 from app.crud import llm_profile as crud_llm
 from app.crud.system_setting import get_settings
 from app.services.llm_service import call_llm, parse_json_response
+from app.utils.html_text import html_to_one_line
 from app.utils.submitted_sections import build_submitted_sections_text, fetch_blocks_by_specimen
 from app.utils.surgical_labels import label_order_by
 
 router = APIRouter(prefix="/surgical-cases", tags=["Report Generation"])
-
-
-class _HTMLStripper(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self._parts: list[str] = []
-
-    def handle_data(self, data: str):
-        self._parts.append(data)
-
-
-def _strip_html(html: str) -> str:
-    if not html:
-        return ""
-    s = _HTMLStripper()
-    s.feed(html)
-    return " ".join(part.strip() for part in s._parts if part.strip())
 
 
 def _parse_json_safe(raw: str) -> dict:
@@ -92,10 +75,10 @@ def _build_request_parts(db: Session, body: "ReportGenRequest", case, specimens)
     if body.source in ("gross_and_micro", "micro_only") and body.draft_data:
         for s in body.draft_data.specimens:
             if s.microscopic_description:
-                draft_micro_map[s.specimen_id] = _strip_html(s.microscopic_description)
+                draft_micro_map[s.specimen_id] = html_to_one_line(s.microscopic_description)
     blocks_map = fetch_blocks_by_specimen(db, [s.id for s in specimens])
     is_individual = body.diagnosis_mode == "individual"
-    clinical_ctx = _strip_html(case.clinical_diagnosis or "") or "Not provided"
+    clinical_ctx = html_to_one_line(case.clinical_diagnosis or "") or "Not provided"
     if is_individual:
         user_message = _build_individual_message(specimens, draft_micro_map, blocks_map, clinical_ctx, body.source)
     else:
@@ -168,7 +151,7 @@ def _build_individual_message(
     for spec in specimens:
         lines.append(f"Specimen {spec.specimen_label} — {spec.specimen_name} (id={spec.id}):")
         if source != "micro_only":
-            gross = _strip_html(spec.gross_description or "") or "Not provided"
+            gross = html_to_one_line(spec.gross_description or "") or "Not provided"
             lines.append(f"  Gross: {gross}")
             submitted = build_submitted_sections_text(
                 spec.specimen_label, spec.is_entirely_submitted, blocks_map.get(spec.id, [])
@@ -193,7 +176,7 @@ def _build_combined_message(
     for spec in specimens:
         lines.append(f"Specimen {spec.specimen_label} — {spec.specimen_name}:")
         if source != "micro_only":
-            gross = _strip_html(spec.gross_description or "") or "Not provided"
+            gross = html_to_one_line(spec.gross_description or "") or "Not provided"
             lines.append(f"  Gross: {gross}")
             submitted = build_submitted_sections_text(
                 spec.specimen_label, spec.is_entirely_submitted, blocks_map.get(spec.id, [])

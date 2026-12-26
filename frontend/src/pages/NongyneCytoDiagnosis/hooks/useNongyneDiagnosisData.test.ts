@@ -161,6 +161,75 @@ describe("useNongyneDiagnosisData", () => {
     await waitFor(() => expect(message.error).toHaveBeenCalledWith("Failed to load diagnosis data."));
   });
 
+  describe("until the case and its diagnosis have both been read", () => {
+    const diag = { id: 900, case_id: 400, status: "draft", diagnosis_order: 1, entry_type: "Original" };
+    const getCase = NongyneCytologyCaseService.getById as ReturnType<typeof vi.fn>;
+    const getDiagnoses = NongyneDiagnosisService.getByCaseId as ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      getDiagnoses.mockResolvedValue([diag]);
+    });
+
+    it("keeps loading while only the diagnosis has been read", async () => {
+      getCase.mockReturnValue(new Promise(() => {}));
+      const form = makeForm();
+      const { result } = renderHook(() => useNongyneDiagnosisData("400", form));
+
+      await waitFor(() => expect(result.current.diagnosis).toEqual(diag));
+
+      expect(result.current.loading).toBe(true);
+      expect(result.current.loadFailed).toBe(false);
+    });
+
+    it("says that the case could not be read, and reads it again on request", async () => {
+      getCase.mockRejectedValueOnce(new Error("network"));
+      const form = makeForm();
+      const { result } = renderHook(() => useNongyneDiagnosisData("400", form));
+      await waitFor(() => expect(result.current.loadFailed).toBe(true));
+      expect(result.current.loading).toBe(false);
+
+      act(() => result.current.retryLoad());
+
+      await waitFor(() => expect(result.current.caseData).toEqual(makeCaseData()));
+      expect(result.current.loadFailed).toBe(false);
+      expect(result.current.loading).toBe(false);
+      expect(form.setFieldsValue).toHaveBeenCalledWith(
+        expect.objectContaining({ clinical_history: "Some history" }),
+      );
+      // The diagnosis had been read: it is not asked for again.
+      expect(getDiagnoses).toHaveBeenCalledTimes(1);
+    });
+
+    it("does the same for the diagnosis", async () => {
+      getDiagnoses.mockReset().mockRejectedValueOnce(new Error("network")).mockResolvedValue([diag]);
+      const form = makeForm();
+      const { result } = renderHook(() => useNongyneDiagnosisData("400", form));
+      await waitFor(() => expect(result.current.loadFailed).toBe(true));
+
+      act(() => result.current.retryLoad());
+
+      await waitFor(() => expect(result.current.diagnosis).toEqual(diag));
+      expect(result.current.loadFailed).toBe(false);
+      expect(form.setFieldsValue).toHaveBeenCalledWith(diag);
+      expect(getCase).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves an open page alone when a later refetch fails", async () => {
+      const form = makeForm();
+      const { result } = renderHook(() => useNongyneDiagnosisData("400", form));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      getDiagnoses.mockRejectedValue(new Error("network"));
+
+      await act(async () => {
+        await result.current.fetchDiagnosis();
+      });
+
+      expect(result.current.loadFailed).toBe(false);
+      expect(result.current.loading).toBe(false);
+      expect(result.current.diagnosis).toEqual(diag);
+    });
+  });
+
   it("builds descMap from image descriptions, falling back to empty string", async () => {
     (NongyneCaseImageService.getImages as ReturnType<typeof vi.fn>).mockResolvedValue([
       { id: 1, description: "lesion" },
@@ -369,6 +438,25 @@ describe("useNongyneDiagnosisData", () => {
           signers: values.signers,
         }),
       );
+    });
+
+    it("leaves the case as it is when the server refuses the diagnosis", async () => {
+      // Somebody else saved the first draft after this page was opened.
+      (NongyneDiagnosisService.create as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+        new Error("409"),
+      );
+      const form = makeForm();
+      const { result } = renderHook(() => useNongyneDiagnosisData("400", form));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await act(async () => {
+        await expect(
+          result.current.saveDraft(values, { isAddendumMode: false, prevDiagnosis: null }),
+        ).rejects.toThrow("409");
+      });
+
+      expect(NongyneCytologyCaseService.update).not.toHaveBeenCalled();
+      expect(result.current.caseData).toEqual(makeCaseData());
     });
 
     it("creates an addendum diagnosis with an incremented diagnosis_order when in addendum mode", async () => {

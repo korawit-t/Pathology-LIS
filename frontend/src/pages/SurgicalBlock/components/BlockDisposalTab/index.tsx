@@ -28,8 +28,29 @@ const BlockDisposalTab: React.FC = () => {
   const [storedPage, setStoredPage] = useState(1);
   const [storedSearch, setStoredSearch] = useState("");
   const [loadingStored, setLoadingStored] = useState(false);
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
+  // The table loads one page at a time, so the ticked blocks themselves are
+  // kept, not just their ids: the confirm dialog's list and the ids sent for
+  // disposal both come from here, whatever page or search is on screen.
+  const [selectedBlocks, setSelectedBlocks] = useState<BlockStorageDetailResponse[]>([]);
   const [isDisposing, setIsDisposing] = useState(false);
+  const selectedRowKeys = selectedBlocks.map((b) => b.id);
+
+  const handleSelectionChange = (
+    keys: React.Key[],
+    rows: (BlockStorageDetailResponse | undefined)[],
+  ) => {
+    setSelectedBlocks((prev) => {
+      const byId = new Map<React.Key, BlockStorageDetailResponse>(
+        prev.map((b) => [b.id, b]),
+      );
+      rows.forEach((r) => {
+        if (r) byId.set(r.id, r);
+      });
+      return keys
+        .map((k) => byId.get(k))
+        .filter((b): b is BlockStorageDetailResponse => Boolean(b));
+    });
+  };
 
   // Disposed blocks
   const [disposedBlocks, setDisposedBlocks] = useState<BlockStorageDetailResponse[]>([]);
@@ -72,10 +93,10 @@ const BlockDisposalTab: React.FC = () => {
   }, [activeTab, storedPage, disposedPage, fetchStored, fetchDisposed]);
 
   const handleDispose = () => {
-    if (selectedRowKeys.length === 0) {
+    if (selectedBlocks.length === 0) {
       return message.warning("Please select at least 1 block");
     }
-    const selected = storedBlocks.filter((b) => selectedRowKeys.includes(b.id));
+    const selected = selectedBlocks;
     Modal.confirm({
       title: "Confirm Block Disposal",
       width: 600,
@@ -106,9 +127,9 @@ const BlockDisposalTab: React.FC = () => {
       onOk: async () => {
         try {
           setIsDisposing(true);
-          await BlockStorageService.disposeBlocks(selectedRowKeys as number[]);
+          await BlockStorageService.disposeBlocks(selected.map((b) => b.id));
           message.success(`${selected.length} block(s) disposed successfully`);
-          setSelectedRowKeys([]);
+          setSelectedBlocks([]);
           fetchStored(storedPage, storedSearch);
         } catch (err: any) {
           message.error(err.response?.data?.detail || "Failed to dispose blocks");
@@ -199,7 +220,7 @@ const BlockDisposalTab: React.FC = () => {
       activeKey={activeTab}
       onChange={(k) => {
         setActiveTab(k);
-        setSelectedRowKeys([]);
+        setSelectedBlocks([]);
       }}
       tabBarStyle={{ marginBottom: 16 }}
       items={[
@@ -228,7 +249,12 @@ const BlockDisposalTab: React.FC = () => {
                       fetchStored(1, v);
                     }}
                   />
-                  <Text type="secondary">Selected: {selectedRowKeys.length} block(s)</Text>
+                  <Text type="secondary">Selected: {selectedBlocks.length} block(s)</Text>
+                  {selectedBlocks.length > 0 && (
+                    <Button size="small" onClick={() => setSelectedBlocks([])}>
+                      Clear selection
+                    </Button>
+                  )}
                 </Space>
                 <Space>
                   <Button
@@ -237,9 +263,9 @@ const BlockDisposalTab: React.FC = () => {
                     icon={<DeleteOutlined />}
                     onClick={handleDispose}
                     loading={isDisposing}
-                    disabled={selectedRowKeys.length === 0}
+                    disabled={selectedBlocks.length === 0}
                   >
-                    Dispose ({selectedRowKeys.length})
+                    Dispose ({selectedBlocks.length})
                   </Button>
                   <Button
                     icon={<ReloadOutlined />}
@@ -256,7 +282,10 @@ const BlockDisposalTab: React.FC = () => {
                 rowKey="id"
                 rowSelection={{
                   selectedRowKeys,
-                  onChange: (keys) => setSelectedRowKeys(keys),
+                  // Without this antd drops every key that isn't on this page
+                  // each time a box is ticked.
+                  preserveSelectedRowKeys: true,
+                  onChange: handleSelectionChange,
                 }}
                 columns={storedColumns}
                 dataSource={storedBlocks}

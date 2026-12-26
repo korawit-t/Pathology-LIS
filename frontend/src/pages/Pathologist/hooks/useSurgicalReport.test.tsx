@@ -140,6 +140,61 @@ describe("useSurgicalReport — Update Diagnosis in a new report", () => {
   });
 });
 
+describe("useSurgicalReport — Update Type and its reason", () => {
+  const published = { id: 1, status: "published", signers: [] };
+  const second = (status: string) => [
+    ...firstReport,
+    {
+      ...diag(3, SPEC_A, 2, status, "Revised"),
+      revision_reason: "Slides were re-read",
+    },
+  ];
+  const chosen = () => ({
+    type: hook.form.getFieldValue("global_entry_type"),
+    reason: hook.form.getFieldValue("global_revision_reason"),
+  });
+  const REVISED = { global_entry_type: "Revised", global_revision_reason: "Slides were re-read" };
+
+  it("shows what the open draft was saved with, and sends it again", async () => {
+    // The fields themselves are on the page only once their panel is opened.
+    await load(second("draft"), [published, { id: 2, status: "draft", signers: [] }]);
+    expect(chosen()).toEqual({ type: "Revised", reason: "Slides were re-read" });
+
+    await act(async () => {
+      await hook.handleSaveAsIndividualDraft();
+      await hook.handleCompleteWorkflow();
+    });
+
+    const sent = (service: unknown) => (service as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(sent(SurgicalDiagnosisService.bulkSaveDraft)[0]).toMatchObject(REVISED);
+    expect(sent(SurgicalReportService.finalizeAndSnapshot)[1]).toMatchObject(REVISED);
+  });
+
+  it("shows it while the report waits for approval", async () => {
+    await load(second("signed"), [published, { id: 2, status: "pending_approval", signers: [] }]);
+
+    expect(chosen()).toEqual({ type: "Revised", reason: "Slides were re-read" });
+  });
+
+  it.each([
+    ["signed out", [published, { id: 2, status: "published", signers: [] }]],
+    // Set back to work, with a signed report as its newest.
+    ["pending diagnosis", [published, { id: 2, status: "published", signers: [] }]],
+  ])("starts the report after a revised one as an addendum (%s)", async (status, reports) => {
+    await load(second("signed"), reports);
+    (SurgicalCaseService.getCaseById as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ...signedCase(reports),
+      status,
+    });
+    await act(async () => {
+      hook.form.setFieldsValue(REVISED);
+      await hook.refresh();
+    });
+
+    expect(chosen()).toEqual({ type: "Addendum", reason: "" });
+  });
+});
+
 describe("useSurgicalReport — a newer version saved by someone else", () => {
   const bulkSave = SurgicalDiagnosisService.bulkSaveDraft as ReturnType<typeof vi.fn>;
   const getDiagnoses = SurgicalDiagnosisService.getDiagnosesByCase as ReturnType<typeof vi.fn>;

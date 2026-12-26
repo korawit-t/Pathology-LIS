@@ -99,6 +99,21 @@ def _refuse_second_open_addendum(db: Session, case) -> None:
         )
 
 
+def _refuse_second_first_report(db: Session, case, entry_type: str) -> None:
+    """Everybody who works on a case before it is signed out writes to one
+    entry. A second one, from a page opened before the first was saved, would be
+    the newest: it takes the place of the screener's text and signature on the
+    page and in the report. Only a signed-out case takes another, and the page
+    says that it is starting one."""
+    if case is None or (case.status == "published" and entry_type != "Original"):
+        return
+    if db.query(NongyneDiagnosis.id).filter(NongyneDiagnosis.case_id == case.id).first():
+        raise HTTPException(
+            status_code=409,
+            detail="This case already has a diagnosis. Reload the page to see it before saving again.",
+        )
+
+
 def _assert_accepts_new_entry(case) -> None:
     """A published case takes an addendum; one that is cancelled or waiting for
     approval takes nothing."""
@@ -109,9 +124,18 @@ def _assert_accepts_new_entry(case) -> None:
 def create_nongyne_diagnosis(
     db: Session, obj_in: NongyneDiagnosisCreate, actor_id: int | None = None
 ):
-    case = db.query(NongyneCytologyCase).filter(NongyneCytologyCase.id == obj_in.case_id).first()
+    # Locked, so that of two first saves at the same moment the second sees the
+    # first one's entry.
+    case = (
+        db.query(NongyneCytologyCase)
+        .filter(NongyneCytologyCase.id == obj_in.case_id)
+        .populate_existing()
+        .with_for_update(of=NongyneCytologyCase)
+        .first()
+    )
     assert_consult_not_locked(case)
     _assert_accepts_new_entry(case)
+    _refuse_second_first_report(db, case, obj_in.entry_type)
     _refuse_second_open_addendum(db, case)
 
     if obj_in.diagnosis_order is not None:

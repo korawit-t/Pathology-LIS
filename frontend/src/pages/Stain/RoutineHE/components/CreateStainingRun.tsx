@@ -27,6 +27,7 @@ import SurgicalBlockStainService from "../../../../services/surgicalBlockStainSe
 import AnatomicalPathologyTestService from "../../../../services/anatomicalTestService";
 import { HEStainItem, PendingStainNode } from "../../../../types/stains";
 import { executePrint } from "../../PrintStickerHE/utils/generateHEStickers";
+import { ambiguousBlockMessage, findScannedBlock } from "../../../../utils/blockScan";
 
 interface ScannedBlock {
   block_id: number;
@@ -79,44 +80,44 @@ const CreateStainingRun: React.FC<CreateStainingRunProps> = ({ onBack }) => {
 
   const handleScan = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!barcodeInput) return;
+    const result = findScannedBlock(
+      pendingTree.flatMap((specimen) =>
+        (specimen.children ?? []).map((block) => ({
+          accessionNo: specimen.title,
+          blockCode: block.block_code,
+          item: { block, accessionNo: specimen.title },
+        })),
+      ),
+      barcodeInput,
+    );
+    if (!result) return;
+    setBarcodeInput("");
 
-    let foundBlock: PendingStainNode | null = null;
-    let parentAcc = "";
-
-    pendingTree.forEach((specimen) => {
-      const block = specimen.children?.find(
-        (b) => b.block_code === barcodeInput,
-      );
-      if (block) {
-        foundBlock = block;
-        parentAcc = specimen.title;
-      }
-    });
-
-    if (!foundBlock) {
+    if (result.status === "ambiguous") {
+      message.warning(ambiguousBlockMessage(barcodeInput, result.caseCount));
+      return;
+    }
+    if (result.status === "not_found") {
       message.error("Block not found in pending stain list or already stained");
-      setBarcodeInput("");
       return;
     }
 
-    if (scannedBlocks.find((b) => b.block_id === foundBlock.id)) {
+    const { block, accessionNo } = result.item;
+    if (scannedBlocks.find((b) => b.block_id === block.id)) {
       message.warning("Block already in the list");
-      setBarcodeInput("");
       return;
     }
 
     const newItem = {
-      block_id: foundBlock.id,
-      block_code: foundBlock.block_code,
-      title: foundBlock.title,
-      accession_no: parentAcc,
+      block_id: block.id,
+      block_code: block.block_code,
+      title: block.title,
+      accession_no: accessionNo,
       slide_count: 1,
       scannedAt: dayjs().format("HH:mm:ss"),
     };
 
     setScannedBlocks([newItem, ...scannedBlocks]);
-    setBarcodeInput("");
   };
 
   const handleModalOk = () => {

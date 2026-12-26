@@ -4,7 +4,6 @@ from sqlalchemy import func
 from datetime import date, datetime, time
 from collections import defaultdict
 from typing import Optional
-from html.parser import HTMLParser
 
 from app.db.database import get_db
 from app.dependencies.auth import get_current_user
@@ -20,24 +19,10 @@ from app.crud import llm_profile as crud_llm
 from app.crud.system_setting import get_settings
 from app.schemas.tumor_registry import TumorRegistryUpsert, TumorRegistryResponse
 from app.services.llm_service import call_llm, parse_json_response
+from app.utils.html_text import html_to_one_line
 from app.utils.surgical_labels import label_order_by
 
 router = APIRouter(prefix="/tumor-registries", tags=["Tumor Registry"])
-
-
-class _HTMLStripper(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self._parts: list[str] = []
-
-    def handle_data(self, data: str):
-        self._parts.append(data)
-
-
-def _strip_html(html: str) -> str:
-    s = _HTMLStripper()
-    s.feed(html)
-    return " ".join(part.strip() for part in s._parts if part.strip())
 
 
 def _get_diagnosis_text(db: Session, case_id: int) -> str | None:
@@ -62,7 +47,7 @@ def _get_diagnosis_text(db: Session, case_id: int) -> str | None:
         .first()
     )
     if case_diag and case_diag.diagnosis:
-        return _strip_html(case_diag.diagnosis)
+        return html_to_one_line(case_diag.diagnosis)
 
     specimen_diags = (
         base_q
@@ -82,7 +67,7 @@ def _get_diagnosis_text(db: Session, case_id: int) -> str | None:
         if label in seen_labels:
             continue
         seen_labels.add(label)
-        text = _strip_html(diag_html)
+        text = html_to_one_line(diag_html)
         if text:
             parts.append(f"Specimen {label}: {text}")
 

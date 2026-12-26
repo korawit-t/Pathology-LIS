@@ -18,6 +18,7 @@ import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { Plugin } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { useTheme } from "../../contexts/ThemeContext";
+import { escapeTypedLt } from "../../utils/sanitize";
 
 /* =======================
    Props
@@ -279,7 +280,7 @@ const SimpleTiptapEditor = forwardRef<TiptapEditorRef, SimpleTiptapEditorProps>(
           emptyEditorClass: "is-editor-empty",
         }),
       ],
-      content: value ?? "",
+      content: escapeTypedLt(value ?? ""),
       // Always contenteditable — see createReadOnlyGuard for why "disabled"
       // is enforced by blocking transactions instead of toggling this off.
       editable: true,
@@ -334,7 +335,7 @@ const SimpleTiptapEditor = forwardRef<TiptapEditorRef, SimpleTiptapEditorProps>(
       const isSameContent = editor.getHTML() === value;
       if (!isSameContent) {
         // 🚩 สำคัญ: ต้องลบเงื่อนไข editor.getText() === '' ออกด้วย
-        editor.commands.setContent(value, { emitUpdate: false });
+        editor.commands.setContent(escapeTypedLt(value), { emitUpdate: false });
       }
       lastEmittedHtml.current = value;
     }, [value, editor]);

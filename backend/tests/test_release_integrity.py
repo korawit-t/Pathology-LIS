@@ -289,9 +289,11 @@ class TestRequireAllSignatures:
         make_system_setting(db, require_all_non_gyne_sign=False)
         cyto, path = user("cytotechnologist"), user("pathologist")
         case = self._case(db, "nongyne", cyto, path)
-        make_system_setting(db, require_all_non_gyne_sign=True)
         client = as_user(path)
         mine = [{"user_id": path.id, "role": "primary"}]
+        first = client.post(f"/nongyne-cyto-reports/{case.id}/publish", json={"signers": mine})
+        assert first.json()["status"] == "published", first.text
+        make_system_setting(db, require_all_non_gyne_sign=True)
         created = client.post("/nongyne-diagnosis", json={
             "case_id": case.id, "diagnosis": "More", "diagnosis_order": 2, "entry_type": "Addendum",
         })

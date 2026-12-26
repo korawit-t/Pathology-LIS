@@ -20,19 +20,13 @@ import {
 } from "@ant-design/icons";
 import dayjs from "dayjs";
 import PendingBlocksModal from "./PendingBlocksModal";
+import { scanPendingBlock } from "./pendingBlocks";
 import TissueProcessingService from "../../../../services/tissueProcessingService";
-import { PendingDataNode } from "../../../../types/tissueProcessing";
+import { PendingDataNode, ScannedBlock } from "../../../../types/tissueProcessing";
 import logger from "../../../../utils/logger";
 import { useAuth } from "../../../../hooks/useAuth";
 
 // --- Interfaces ---
-interface ScannedBlock {
-  id: number;
-  code: string;
-  is_decal: boolean;
-  scannedAt: string;
-}
-
 interface CreateProcessingRunProps {
   onBack: () => void;
 }
@@ -55,6 +49,7 @@ const CreateProcessingRun: React.FC<CreateProcessingRunProps> = ({
   useEffect(() => {
     if (inputRef.current) inputRef.current.focus();
     fetchOptions();
+    fetchPendingBlocks(); // ช่องสแกนค้นจากรายการนี้ ต้องมีก่อนตลับแรก
   }, []);
 
   const fetchOptions = async () => {
@@ -81,41 +76,28 @@ const CreateProcessingRun: React.FC<CreateProcessingRunProps> = ({
 
   const handleScan = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!barcodeInput) return;
-
-    // 1. ยุบ Tree (Case > Blocks) ให้กลายเป็น Array ชั้นเดียวเฉพาะตัวที่เป็น Block
-    // วิธีนี้ TypeScript จะรู้ทันทีว่า items ข้างในคือ PendingDataNode
-    const allAvailableBlocks = pendingData.flatMap(
-      (specimen) => specimen.children || [],
-    );
-
-    // 2. ค้นหา Block ที่รหัสตรงกับที่สแกนมา
-    const foundBlock = allAvailableBlocks.find((b) => b.code === barcodeInput);
-
-    // 3. ถ้าไม่เจอ ให้เตือนและหยุด
-    if (!foundBlock) {
-      message.error("ไม่พบรหัสตลับเนื้อนี้ในรายการที่รอเข้าเครื่อง");
-      setBarcodeInput("");
-      return;
-    }
-
-    // 4. ถ้าเจอแล้ว แต่สแกนซ้ำ ให้เตือน
-    if (scannedBlocks.find((b) => b.id === foundBlock.id)) {
-      message.warning("ตลับนี้ถูกสแกนไปแล้ว");
-      setBarcodeInput("");
-      return;
-    }
-
-    // 5. สร้าง Object ใหม่ (ตอนนี้ Error Property 'id' does not exist on type 'never' จะหายไปแล้ว)
-    const newBlock: ScannedBlock = {
-      id: foundBlock.id,
-      code: foundBlock.code,
-      is_decal: foundBlock.is_decal,
-      scannedAt: dayjs().format("HH:mm:ss"),
-    };
-
-    setScannedBlocks((prev) => [newBlock, ...prev]);
+    const result = scanPendingBlock(pendingData, scannedBlocks, barcodeInput);
+    if (!result) return;
     setBarcodeInput("");
+
+    switch (result.status) {
+      case "not_found":
+        message.error("ไม่พบรหัสตลับเนื้อนี้ในรายการที่รอเข้าเครื่อง");
+        return;
+      case "ambiguous":
+        message.warning(
+          `"${barcodeInput.trim()}" มีอยู่ใน ${result.caseCount} เคส กรุณาสแกนหรือพิมพ์เลขเคสมาด้วย หรือเลือกจากรายการ`,
+        );
+        return;
+      case "already_listed":
+        message.warning("ตลับนี้ถูกสแกนไปแล้ว");
+        return;
+      case "in_decal":
+        message.warning(`ตลับ ${result.code} ยังทำ Decal ไม่เสร็จ`);
+        return;
+      default:
+        setScannedBlocks((prev) => [result.block, ...prev]);
+    }
   };
 
   const handleAddFromModal = (newlySelected: ScannedBlock[]) => {

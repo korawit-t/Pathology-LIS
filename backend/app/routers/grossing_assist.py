@@ -1,6 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from html.parser import HTMLParser
 
 from app.db.database import get_db
 from app.models.surgical_specimen import SurgicalSpecimen
@@ -9,25 +8,11 @@ from app.core.prompts import get_grossing_assist_prompt
 from app.crud import llm_profile as crud_llm
 from app.crud.system_setting import get_settings
 from app.services.llm_service import call_llm, parse_json_response
+from app.utils.html_text import html_to_one_line
 from app.utils.submitted_sections import build_submitted_sections_text, fetch_blocks_by_specimen
 from app.utils.surgical_labels import label_order_by
 
 router = APIRouter(prefix="/surgical-cases", tags=["Grossing Assistant"])
-
-
-class _HTMLStripper(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self._parts: list[str] = []
-
-    def handle_data(self, data: str):
-        self._parts.append(data)
-
-
-def _strip_html(html: str) -> str:
-    s = _HTMLStripper()
-    s.feed(html)
-    return " ".join(part.strip() for part in s._parts if part.strip())
 
 
 def _build_specimens_text(db: Session, case_id: int) -> str | None:
@@ -41,7 +26,7 @@ def _build_specimens_text(db: Session, case_id: int) -> str | None:
 
     parts: list[str] = []
     for spec in specimens:
-        gross = _strip_html(spec.gross_description or "")
+        gross = html_to_one_line(spec.gross_description or "")
         submitted = build_submitted_sections_text(
             spec.specimen_label, spec.is_entirely_submitted, blocks_map.get(spec.id, [])
         )

@@ -8,6 +8,8 @@ import dayjs from "dayjs";
 import TissueProcessingService from "../../../../services/tissueProcessingService";
 import { TissueProcessingRunView, ScannedBlock, PendingDataNode } from "../../../../types/tissueProcessing";
 import PendingBlocksModal from "../CreateProcessingRun/PendingBlocksModal";
+import { scanPendingBlock } from "../CreateProcessingRun/pendingBlocks";
+import { ambiguousBlockMessage } from "../../../../utils/blockScan";
 import logger from "../../../../utils/logger";
 
 interface Props {
@@ -40,6 +42,17 @@ const EditProcessingRunModal: React.FC<Props> = ({ open, run, onClose, onSuccess
       .catch(logger.error);
   }, []);
 
+  const loadPending = async (): Promise<boolean> => {
+    try {
+      setPendingData(await TissueProcessingService.getPendingBlocks());
+      return true;
+    } catch (err) {
+      logger.error(err);
+      message.error("Failed to load pending blocks.");
+      return false;
+    }
+  };
+
   useEffect(() => {
     if (open && run) {
       form.setFieldsValue({
@@ -50,46 +63,46 @@ const EditProcessingRunModal: React.FC<Props> = ({ open, run, onClose, onSuccess
       });
       const current: ScannedBlock[] = (run.items ?? []).map((item) => ({
         id: item.block_id,
-        code: item.block?.block_code ?? String(item.block_id),
+        accession_no: item.block?.accession_no,
+        code: [item.block?.accession_no, item.block?.block_code ?? item.block_id]
+          .filter(Boolean)
+          .join(" "),
         is_decal: item.block ? !!item.block.specimen : false,
         scannedAt: dayjs(item.created_at).format("HH:mm:ss"),
       }));
       setBlocks(current);
       setBarcodeInput("");
+      // The scan box looks blocks up in this list, so it can't wait for Browse.
+      if (run.status !== "completed") loadPending();
     }
   }, [open, run, form]);
 
-  const fetchPending = async () => {
-    try {
-      const data = await TissueProcessingService.getPendingBlocks();
-      setPendingData(data);
-      setIsPendingModalOpen(true);
-    } catch (err) {
-      logger.error(err);
-      message.error("Failed to load pending blocks.");
-    }
+  const browsePending = async () => {
+    if (await loadPending()) setIsPendingModalOpen(true);
   };
 
   const handleScan = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!barcodeInput) return;
-    const allBlocks = pendingData.flatMap((s) => s.children ?? []);
-    const found = allBlocks.find((b) => b.code === barcodeInput);
-    if (!found) {
-      message.error("Block not found in pending list.");
-      setBarcodeInput("");
-      return;
-    }
-    if (blocks.find((b) => b.id === found.id)) {
-      message.warning("Block already added.");
-      setBarcodeInput("");
-      return;
-    }
-    setBlocks((prev) => [
-      { id: found.id, code: found.code, is_decal: !!found.is_decal, scannedAt: dayjs().format("HH:mm:ss") },
-      ...prev,
-    ]);
+    const result = scanPendingBlock(pendingData, blocks, barcodeInput);
+    if (!result) return;
     setBarcodeInput("");
+
+    switch (result.status) {
+      case "not_found":
+        message.error("Block not found in pending list.");
+        return;
+      case "ambiguous":
+        message.warning(ambiguousBlockMessage(barcodeInput, result.caseCount));
+        return;
+      case "already_listed":
+        message.warning("Block already added.");
+        return;
+      case "in_decal":
+        message.warning(`Block ${result.code} is still in decalcification.`);
+        return;
+      default:
+        setBlocks((prev) => [result.block, ...prev]);
+    }
   };
 
   const handleAddFromModal = (selected: ScannedBlock[]) => {
@@ -178,7 +191,7 @@ const EditProcessingRunModal: React.FC<Props> = ({ open, run, onClose, onSuccess
                 />
                 <Button htmlType="submit">Add</Button>
               </form>
-              <Button icon={<UnorderedListOutlined />} onClick={fetchPending}>
+              <Button icon={<UnorderedListOutlined />} onClick={browsePending}>
                 Browse
               </Button>
             </Space>

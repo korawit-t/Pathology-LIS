@@ -7,7 +7,7 @@ export interface SurgicalDiagnosis {
   surgical_specimen_id: number | null;
 
   diagnosis_order: number;
-  entry_type: "Original" | "Addendum" | "Revised";
+  entry_type: "Original" | "Addendum" | "Corrected" | "Revised";
   diagnosis_level: "SPECIMEN" | "CASE"; // 🚩 เพิ่ม: เพื่อแยกโหมดชัดเจน
 
   microscopic_description?: string | null;
@@ -35,7 +35,7 @@ export interface CreateDiagnosisPayload {
   microscopic_description?: string;
   comment?: string;
   status: "signed" | "draft" | "cancelled";
-  entry_type?: "Original" | "Addendum" | "Revised";
+  entry_type?: "Original" | "Addendum" | "Corrected" | "Revised";
 }
 
 export interface UpdateDiagnosisPayload extends Partial<SurgicalDiagnosis> {

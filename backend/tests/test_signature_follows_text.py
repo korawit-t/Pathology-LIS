@@ -105,6 +105,28 @@ class TestSurgical:
         assert self._sign(a, case, self._body(case, people, dx=CANCER)) == "published"
         assert self._signed(db, case) == {alpha.id, beta.id}
 
+    def test_so_does_a_changed_heading(self, db, people, case):
+        make_system_setting(db, require_all_pathologists_sign=True)
+        (alpha, a), (beta, b), _ = people
+        for client in (a, b):
+            self._sign(client, case, self._body(case, people))
+        addendum = {**self._body(case, people), "global_entry_type": "Addendum"}
+        self._sign(b, case, addendum)
+
+        # A note on an addendum is not printed, so nobody signs again for it.
+        self._save(a, {**addendum, "global_revision_reason": "cell block"})
+        assert self._signed_round_two(db, case) == {beta.id}
+
+        self._save(a, {**addendum, "global_entry_type": "Revised", "global_revision_reason": "re-read"})
+        assert self._signed_round_two(db, case) == set()
+
+    def _signed_round_two(self, db, case) -> set:
+        db.expire_all()
+        signers = db.query(ReportSigner).join(SurgicalReport).filter(
+            SurgicalReport.case_id == case[0].id, ReportSigner.diagnosis_order == 2
+        )
+        return {s.user_id for s in signers if s.signed_at}
+
     def test_default_settings_a_co_signature_does_not_outlive_the_text(self, db, people, case):
         make_system_setting(db)
         (alpha, a), (beta, b), _ = people
@@ -409,3 +431,5 @@ class TestWords:
 
     def test_a_less_than_sign_is_not_a_tag(self):
         assert words("size <5 mm and >3 mm") != words("size <9 mm and >3 mm")
+        assert words("CEA<normal, CA19-9 >1000") != words("CEA<high, CA19-9 >1000")
+        assert words("<p>Mass <Rt breast></p>") != words("<p>Mass <Lt breast></p>")

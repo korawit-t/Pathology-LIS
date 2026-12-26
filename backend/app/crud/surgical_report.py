@@ -1,6 +1,7 @@
 from app.crud.surgical_diagnosis import (
     assert_draft_unchanged,
     assert_gross_unchanged,
+    assert_update_reason_given,
     bulk_save_draft_orchestrator,
 )
 from app.crud import outlab_consult_request as consult_crud
@@ -356,6 +357,7 @@ def finalize_and_snapshot_orchestrator(
 
         if not is_consult_dispatched:
             assert_gross_unchanged(db, data, signing=True)
+            assert_update_reason_given(db, data)
             report_draft_result = bulk_save_draft_orchestrator(db, data, current_user_id)
             db.flush()
             if isinstance(report_draft_result, dict):

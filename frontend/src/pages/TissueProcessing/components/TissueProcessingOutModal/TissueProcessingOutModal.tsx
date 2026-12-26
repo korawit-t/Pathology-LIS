@@ -22,6 +22,8 @@ import {
   TissueProcessingRunView,
   UpdateTissueProcessingRunStatusPayload,
 } from "../../../../types/tissueProcessing";
+import { ambiguousBlockMessage, findScannedBlock } from "../../../../utils/blockScan";
+import { formatBlockCode } from "../../../../utils/blockLabel";
 
 const { Text } = Typography;
 
@@ -77,23 +79,40 @@ const ProcessOutModal: React.FC<ProcessOutModalProps> = ({
     if (!runData || !runData.items) return;
     const trimmedCode = code.trim();
 
-    const foundBlock = runData.items.find(
-      (item) =>
-        item.block?.block_code === trimmedCode ||
-        item.block?.id.toString() === trimmedCode,
+    const result = findScannedBlock(
+      runData.items.map((item) => ({
+        accessionNo: item.block?.accession_no,
+        blockCode: formatBlockCode(item.block),
+        item,
+      })),
+      trimmedCode,
     );
-
-    if (foundBlock) {
-      if (!scannedIds.includes(foundBlock.block_id)) {
-        setScannedIds((prev) => [...prev, foundBlock.block_id]);
-        message.success(`Block ${trimmedCode} scanned successfully`);
-      } else {
-        message.warning("Block already scanned");
-      }
-    } else {
-      message.error("Block not found in this run");
-    }
+    if (!result) return;
     setInputValue("");
+
+    if (result.status === "ambiguous") {
+      message.warning(ambiguousBlockMessage(trimmedCode, result.caseCount));
+      return;
+    }
+
+    const foundBlock =
+      result.status === "found"
+        ? result.item
+        : runData.items.find((item) => item.block?.id.toString() === trimmedCode);
+    if (!foundBlock) {
+      message.error("Block not found in this run");
+      return;
+    }
+
+    const name = [foundBlock.block?.accession_no, formatBlockCode(foundBlock.block)]
+      .filter(Boolean)
+      .join(" ");
+    if (scannedIds.includes(foundBlock.block_id)) {
+      message.warning(`Block ${name} already scanned`);
+      return;
+    }
+    setScannedIds((prev) => [...prev, foundBlock.block_id]);
+    message.success(`Block ${name} scanned successfully`);
   };
 
   const submitOut = async () => {
@@ -268,8 +287,7 @@ const ProcessOutModal: React.FC<ProcessOutModalProps> = ({
                     }}
                   >
                     <Text strong style={{ fontSize: "16px", color: "#1890ff" }}>
-                      Block: {block?.specimen_label}
-                      {block?.block_no}
+                      Block: {formatBlockCode(block)}
                     </Text>
                     {specimen?.lab_number && (
                       <Tag color="default">Lab: {specimen.lab_number}</Tag>

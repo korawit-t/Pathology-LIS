@@ -63,6 +63,7 @@ import { toStainOrderCaseInfo } from "./components/NongyneStainOrderPage";
 import NongyneCytologyImageCaptureModal from "./components/NongyneCytologyImageCaptureModal";
 import NongyneFinalizedResultCard from "./components/NongyneFinalizedResultCard";
 import NongyneCytologyImageGrid from "./components/NongyneCytologyImageGrid";
+import CaseLoadFailed from "./components/CaseLoadFailed";
 import logger from "../../utils/logger";
 import { getErrorDetail } from "../../utils/errorHandler";
 import CytoCorrelationManager from "../../components/CytoCorrelationManager";
@@ -178,6 +179,12 @@ const NongyneDiagnosisEntryPage: React.FC<NongyneDiagnosisEntryPageProps> = (
   const [selectedPathologistId, setSelectedPathologistId] = useState<
     number | null
   >(null);
+  // Same as useNongyneDiagnosisData: no form until the case and its diagnosis
+  // have both been read, or a save would write its blanks over them.
+  const [caseRead, setCaseRead] = useState(false);
+  const [diagnosisRead, setDiagnosisRead] = useState(false);
+  const [readFailed, setReadFailed] = useState(false);
+  const loadFailed = readFailed && !(caseRead && diagnosisRead);
   const [slideDispatchEnabled, setSlideDispatchEnabled] = useState(true);
   const [requireAllSign, setRequireAllSign] = useState(false);
 
@@ -288,14 +295,8 @@ const NongyneDiagnosisEntryPage: React.FC<NongyneDiagnosisEntryPageProps> = (
     });
   };
 
-  useEffect(() => {
+  const loadCase = () => {
     if (!caseId) return;
-    SystemSettingService.getSettings()
-      .then((s) => {
-        setSlideDispatchEnabled(s.nongyne_slide_dispatch_enabled ?? true);
-        setRequireAllSign(!!s.require_all_non_gyne_sign);
-      })
-      .catch(() => {});
     Promise.all([
       NongyneCytologyCaseService.getById(Number(caseId)),
       UserService.getUsers(),
@@ -313,8 +314,23 @@ const NongyneDiagnosisEntryPage: React.FC<NongyneDiagnosisEntryPageProps> = (
           has_malignancy: caseRes.has_malignancy ?? false,
           has_critical: caseRes.has_critical ?? false,
         });
+        setCaseRead(true);
       })
-      .catch((e) => logger.error(e));
+      .catch((e) => {
+        logger.error(e);
+        setReadFailed(true);
+      });
+  };
+
+  useEffect(() => {
+    if (!caseId) return;
+    SystemSettingService.getSettings()
+      .then((s) => {
+        setSlideDispatchEnabled(s.nongyne_slide_dispatch_enabled ?? true);
+        setRequireAllSign(!!s.require_all_non_gyne_sign);
+      })
+      .catch(() => {});
+    loadCase();
     fetchImages();
     NongyneReportService.getReportsByCase(Number(caseId))
       .then((reports) => {
@@ -350,7 +366,9 @@ const NongyneDiagnosisEntryPage: React.FC<NongyneDiagnosisEntryPageProps> = (
       } else {
         setDiagnosis(null);
       }
+      setDiagnosisRead(true);
     } catch {
+      setReadFailed(true);
       message.error("Failed to load diagnosis data.");
     } finally {
       setLoading(false);
@@ -360,6 +378,12 @@ const NongyneDiagnosisEntryPage: React.FC<NongyneDiagnosisEntryPageProps> = (
   useEffect(() => {
     fetchDiagnosis();
   }, [caseId, form]);
+
+  const retryLoad = () => {
+    setReadFailed(false);
+    if (!caseRead) loadCase();
+    if (!diagnosisRead) fetchDiagnosis();
+  };
 
   const isFinalized = useMemo(
     () =>
@@ -394,17 +418,9 @@ const NongyneDiagnosisEntryPage: React.FC<NongyneDiagnosisEntryPageProps> = (
       ...diagnosisValues
     } = values;
 
-    await NongyneCytologyCaseService.update(Number(caseId), {
-      clinical_history: clinical_history ?? null,
-      specimen_type,
-      collection_site: collection_site ?? null,
-      received_volume_ml: received_volume_ml ?? null,
-      has_malignancy: has_malignancy ?? false,
-      has_critical: has_critical ?? false,
-      ...(currentUser?.id ? { cytotechnologist_id: currentUser.id } : {}),
-      ...extraCaseFields,
-    });
-
+    // The diagnosis goes first. If the server refuses it (someone else saved
+    // this case after the page was opened), the case keeps their fields too.
+    //
     // Explicit list (the send-to-pathologist hand-off) wins; otherwise carry
     // whatever the Signatories card is showing, so edits there survive a
     // plain Save Draft.
@@ -428,11 +444,25 @@ const NongyneDiagnosisEntryPage: React.FC<NongyneDiagnosisEntryPageProps> = (
         });
       }
     } else {
-      await NongyneDiagnosisService.create({
+      // Kept here as well as by the caller's refetch: if that fails, the next
+      // save still has to go to this entry.
+      const created = await NongyneDiagnosisService.create({
         ...diagnosisPayload,
         case_id: Number(caseId),
       });
+      if (created) setDiagnosis(created);
     }
+
+    await NongyneCytologyCaseService.update(Number(caseId), {
+      clinical_history: clinical_history ?? null,
+      specimen_type,
+      collection_site: collection_site ?? null,
+      received_volume_ml: received_volume_ml ?? null,
+      has_malignancy: has_malignancy ?? false,
+      has_critical: has_critical ?? false,
+      ...(currentUser?.id ? { cytotechnologist_id: currentUser.id } : {}),
+      ...extraCaseFields,
+    });
 
     return {
       clinical_history,
@@ -538,8 +568,9 @@ const NongyneDiagnosisEntryPage: React.FC<NongyneDiagnosisEntryPageProps> = (
       );
       setPreviewPdfUrl(window.URL.createObjectURL(blob));
       setIsPreviewModalVisible(true);
-    } catch {
-      message.error("Failed to generate PDF preview.");
+    } catch (err) {
+      logger.error(err);
+      message.error(getErrorDetail(err) ?? "Failed to generate PDF preview.");
     } finally {
       setLoading(false);
     }
@@ -553,12 +584,14 @@ const NongyneDiagnosisEntryPage: React.FC<NongyneDiagnosisEntryPageProps> = (
   };
   const specimenColor = SPECIMEN_COLOR[caseData?.specimen_type] ?? "default";
 
-  if (loading)
+  if (loading || (caseId && !loadFailed && !(caseRead && diagnosisRead)))
     return (
       <div style={{ display: "flex", justifyContent: "center", padding: 80 }}>
         <Spin size="large" tip="Loading..." />
       </div>
     );
+
+  if (loadFailed) return <CaseLoadFailed onRetry={retryLoad} onBack={onBack} />;
 
   return (
     <PageContainer withCard>

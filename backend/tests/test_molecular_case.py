@@ -88,7 +88,7 @@ class TestMolecularCaseFinalize:
     def test_finalize_with_only_a_blank_rich_text_paragraph_fails(self, db, pathologist_client, admin_user):
         """result_text is now rich HTML from the same TipTap editor Surgical's
         diagnosis fields use — an "empty" editor still emits "<p></p>", which
-        must not count as a real result (see _is_blank_rich_text)."""
+        must not count as a real result (see html_text.is_blank_html)."""
         case, _ = _order_molecular_test(db, pathologist_client, admin_user)
         mcase = pathologist_client.get("/molecular-cases", params={"parent_case_id": case.id}).json()[0]
 

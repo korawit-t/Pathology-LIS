@@ -9,7 +9,13 @@ from datetime import date
 from app.utils.time import local_now
 from app.utils.storage_paths import find_for_report
 from app.utils.submitted_sections import build_submitted_sections_text as _build_submitted_text
-from app.utils.html_text import html_or_plain_text_to_lines, text_to_escaped_html_br
+from app.utils.html_text import (
+    clean_report_html,
+    escape_text,
+    html_or_plain_text_to_lines,
+    is_blank_html,
+    text_to_escaped_html_br,
+)
 from app.utils.surgical_labels import label_sort_key
 from app.utils.report_round_heading import round_heading_html, round_label
 from dateutil.relativedelta import relativedelta
@@ -170,6 +176,11 @@ def render_snapshot_images(images_snapshot: dict) -> dict:
     return payload
 
 
+def _specimen_heading(label: str | None, name: str | None) -> str:
+    """"A: Margin <superior>, breast" as HTML — both are plain text."""
+    return f"<b>{escape_text(label)}: {escape_text(name)}</b>"
+
+
 def _prepare_specimen_and_images(db: Session, db_case, active_specimen_ids):
     spec_texts = []
     gross_images_payload = []
@@ -231,7 +242,7 @@ def _prepare_specimen_and_images(db: Session, db_case, active_specimen_ids):
             f"Date of Examination: {db_case.gross_at.strftime('%d/%m/%Y')}"
         )
     gross_footer_text = (
-        f"<br/><i>({', '.join(gross_footer_parts)})</i>" if gross_footer_parts else ""
+        f"<br/><i>({escape_text(', '.join(gross_footer_parts))})</i>" if gross_footer_parts else ""
     )
 
     submitted_sections = []
@@ -261,17 +272,14 @@ def _prepare_specimen_and_images(db: Session, db_case, active_specimen_ids):
     gross_combined = []
     for s, ss in zip(active_specimens, submitted_sections):
         label = ss["specimen_label"]
-        name = ss["specimen_name"]
+        gross_text = _specimen_heading(label, ss["specimen_name"])
         if s.gross_description:
             plain = html_or_plain_text_to_lines(s.gross_description)
-            clean_gross = text_to_escaped_html_br(plain)
-            gross_text = f"<b>{label}: {name}</b><br/>{clean_gross}"
-        else:
-            gross_text = f"<b>{label}: {name}</b>"
+            gross_text += f"<br/>{text_to_escaped_html_br(plain)}"
 
         submitted_line = _build_submitted_text(label, ss["is_entirely_submitted"], ss["blocks"])
         if submitted_line:
-            gross_text += f"<br/>{submitted_line}"
+            gross_text += f"<br/>{escape_text(submitted_line)}"
 
         gross_combined.append(gross_text)
 
@@ -312,18 +320,21 @@ def _get_grouped_diagnoses(db: Session, case_id: int):
     return order_groups
 
 
+def _without_trailing_breaks(text: str) -> str:
+    """Not rstrip("<br/>"), which takes off letters: "pT4b" came out as "pT4"."""
+    return re.sub(r"(?:\s|<br\s*/?>)+$", "", text)
+
+
 def _get_microscopic_summary(order_groups):
     latest_micro = {}
 
     for order in sorted(order_groups.keys()):
         for d in order_groups[order]:
-            raw_text = d.microscopic_description or ""
-            strip_html = re.sub(r"<[^>]*>", "", raw_text).replace("&nbsp;", "").strip()
-
-            if strip_html and d.specimen:
-                clean = re.sub(r"<p>(.*?)</p>", lambda m: m.group(1) + "<br/>", raw_text.strip(), flags=re.DOTALL)
+            if not is_blank_html(d.microscopic_description) and d.specimen:
+                clean = clean_report_html(d.microscopic_description.strip())
+                clean = re.sub(r"<p>(.*?)</p>", lambda m: m.group(1) + "<br/>", clean, flags=re.DOTALL)
                 clean = re.sub(r"(<br\s*/?>){2,}", "<br/>", clean)
-                clean = clean.strip().rstrip("<br/>").rstrip("<br />")
+                clean = _without_trailing_breaks(clean)
                 latest_micro[d.surgical_specimen_id] = {
                     "label": d.specimen.specimen_label or "",
                     "name": d.specimen.specimen_name or "",
@@ -336,7 +347,7 @@ def _get_microscopic_summary(order_groups):
     sorted_ids = sorted(latest_micro.keys(), key=lambda x: latest_micro[x]["label"])
 
     micro_texts = [
-        f"<b>{latest_micro[sid]['label']}: {latest_micro[sid]['name']}</b><br/>{latest_micro[sid]['text']}"
+        f"{_specimen_heading(latest_micro[sid]['label'], latest_micro[sid]['name'])}<br/>{latest_micro[sid]['text']}"
         for sid in sorted_ids
     ]
 
@@ -383,8 +394,11 @@ def _get_diagnosis_html_summary(
     all_sorted_orders = sorted(
         order_groups.keys(), reverse=(cumulative_sort_direction == "desc")
     )
+    # Whichever way the rounds are listed. Going by the first of the list made
+    # an addendum print the report it replaced.
+    latest_order = max(order_groups, default=None)
 
-    display_orders = all_sorted_orders if is_cumulative else all_sorted_orders[:1]
+    display_orders = [o for o in all_sorted_orders if is_cumulative or o == latest_order]
 
     for order in display_orders:
         raw_items = order_groups[order]
@@ -457,18 +471,18 @@ def _get_diagnosis_html_summary(
             if round_mode == "clean":
                 spec_display = ""
             elif round_mode == "integrated":
-                spec_display = f"<b>{label_range}:</b>"
+                spec_display = f"<b>{escape_text(label_range)}:</b>"
             else:
                 if spec:
                     spec_display = (
-                        f"<b>{spec.specimen_label}: {spec.specimen_name}</b>"
+                        _specimen_heading(spec.specimen_label, spec.specimen_name)
                         if show_specimen_name
-                        else f"<b>{spec.specimen_label}:</b>"
+                        else f"<b>{escape_text(spec.specimen_label)}:</b>"
                     )
                 else:
-                    spec_display = f"<b>{label_range}:</b>"
+                    spec_display = f"<b>{escape_text(label_range)}:</b>"
 
-            clean_diag = (d.diagnosis or "").replace("</p>", "<br/>").replace("<p>", "")
+            clean_diag = clean_report_html(d.diagnosis or "").replace("</p>", "<br/>").replace("<p>", "")
             # A leading/trailing empty <p></p> in the stored HTML (e.g. from an old
             # record saved before paste sanitization existed, or a template-apply
             # that never triggered the editor's own onBlur edge-trim) becomes a
@@ -476,7 +490,7 @@ def _get_diagnosis_html_summary(
             # renders as a real blank line in the PDF's more generously spaced
             # diagnosis box, so strip *every* leading/trailing <br/> — not just one.
             clean_diag = re.sub(r"^(?:\s|<br\s*/?>)+", "", clean_diag)
-            clean_diag = re.sub(r"(?:\s|<br\s*/?>)+$", "", clean_diag)
+            clean_diag = _without_trailing_breaks(clean_diag)
 
             sep = " " if round_mode == "clean" or not show_specimen_name else "<br/>"
             diag_texts.append(
@@ -490,11 +504,11 @@ def _get_diagnosis_html_summary(
                     else (spec.specimen_label if spec else "Unknown")
                 )
                 comment_texts.append(
-                    f"<b>{comment_label} ({entry_label}):</b> {d.comment}"
+                    f"<b>{escape_text(comment_label)} ({entry_label}):</b> {clean_report_html(d.comment)}"
                 )
 
             if (
-                order == all_sorted_orders[0]
+                order == latest_order
                 and spec
                 and hasattr(spec, "microscopic_images")
             ):
@@ -535,7 +549,7 @@ def _get_diagnosis_html_summary(
                 ]
             )
             diag_texts.append(
-                f"<div style='font-size: 11px; color: #475569;'><i>Digitally Signed by: {names_str}</i></div>"
+                f"<div style='font-size: 11px; color: #475569;'><i>Digitally Signed by: {escape_text(names_str)}</i></div>"
             )
             diag_texts.append(
                 "<hr style='border: 0; border-top: 1px dashed #cbd5e1; margin: 8px 0;' />"
@@ -545,7 +559,7 @@ def _get_diagnosis_html_summary(
         "diagnosis_html": "".join(diag_texts),
         "comment_summary": "<br/>".join(comment_texts),
         "micro_images": all_micro_images,
-        "latest_order": all_sorted_orders[0] if all_sorted_orders else None,
+        "latest_order": latest_order,
     }
 
 

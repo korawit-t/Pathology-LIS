@@ -82,6 +82,43 @@ describe("CreateEmbeddingRun", () => {
     expect(screen.getByText("Scanned Blocks (0)")).toBeInTheDocument();
   });
 
+  describe("when two cases have an A1 waiting", () => {
+    beforeEach(async () => {
+      EmbeddingService.getPendingBlocksTree.mockResolvedValue([
+        ...tree(),
+        {
+          key: "case-2",
+          id: 2,
+          code: "S26-00002",
+          isCase: true,
+          children: [{ key: 201, id: 201, code: "A1", isCase: false, is_decal: false }],
+        },
+      ]);
+      render(<CreateEmbeddingRun onBack={vi.fn()} />);
+      await waitFor(() => expect(EmbeddingService.getPendingBlocksTree).toHaveBeenCalledTimes(1));
+    });
+
+    it("adds the block of the case that was scanned (regression: the last case with an A1 won)", async () => {
+      EmbeddingService.createRun.mockResolvedValue({ id: 55, run_no: "EMB-001" });
+      EmbeddingService.batchAddBlocks.mockResolvedValue([]);
+      scanBarcode(screen.getByPlaceholderText("Scan block barcode..."), "S26-00001 A1");
+
+      await screen.findByText("Scanned Blocks (1)");
+      expect(screen.getByText("S26-00001")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /Finish & Save/i }));
+      await waitFor(() =>
+        expect(EmbeddingService.batchAddBlocks).toHaveBeenCalledWith({ run_id: 55, block_ids: [101] }),
+      );
+    });
+
+    it("asks for the accession no instead of guessing", async () => {
+      scanBarcode(screen.getByPlaceholderText("Scan block barcode..."), "A1");
+
+      expect(await screen.findByText(/"A1" is in 2 cases/)).toBeInTheDocument();
+      expect(screen.getByText("Scanned Blocks (0)")).toBeInTheDocument();
+    });
+  });
+
   it("warns instead of duplicating when the same block is scanned twice", async () => {
     EmbeddingService.getPendingBlocksTree.mockResolvedValue(tree());
     render(<CreateEmbeddingRun onBack={vi.fn()} />);

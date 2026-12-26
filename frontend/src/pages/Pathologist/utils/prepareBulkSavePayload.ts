@@ -123,7 +123,8 @@ export const prepareBulkSavePayload = ({
     // 🚩 ส่งตัวหลักไปให้ Backend ใช้ Sync ตาราง ReportSigner
     pathologists: finalPathologists,
 
-    global_revision_reason: formValues.global_revision_reason || null,
+    global_entry_type: formValues.global_entry_type || "Addendum",
+    global_revision_reason: formValues.global_revision_reason?.trim() || null,
     signed_by_id: user.id,
     stain_quality: finalizeData?.stain_quality,
     tissue_quality: finalizeData?.tissue_quality,
