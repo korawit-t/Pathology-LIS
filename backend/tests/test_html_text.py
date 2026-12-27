@@ -115,6 +115,11 @@ class TestCleanReportHtml:
         )
         assert clean_report_html(raw) == "Breast mass<div>CANCELLED</div>link<b>bold</b>"
 
+    def test_a_comment_ends_where_a_browser_ends_it(self):
+        raw = "Mass<!-- a --!> 3 cm<!-- b -->, hard"
+        assert clean_report_html(raw) == "Mass 3 cm, hard"
+        assert html_to_one_line(raw) == "Mass 3 cm, hard"
+
     @pytest.mark.parametrize(
         "raw",
         ["Mass<style>.a{} never closed", "Mass <!-- never closed", "Mass <script> never closed"],

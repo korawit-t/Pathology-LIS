@@ -76,6 +76,7 @@ describe("a typed <", () => {
 
   it("drops what a browser never shows", () => {
     expect(shown(sanitizeHtml("Mass<style>.a>b{}</style><!-- c --><script>x()</script>, left"))).toBe("Mass, left");
+    expect(shown(sanitizeHtml("Mass<!-- a --!> 3 cm<!-- b -->, left"))).toBe("Mass 3 cm, left");
     // Never closed: a browser would hide everything after it.
     expect(shown(sanitizeHtml("Mass <style>.a{} left"))).toBe("Mass <style>.a{} left");
   });

@@ -33,9 +33,10 @@ _NAMES = "|".join(sorted(_KEPT_TAGS | _UNWRAPPED_TAGS, key=len, reverse=True))
 _FLAGS = re.IGNORECASE | re.ASCII
 _TAG = re.compile(rf"<(?P<end>/?)(?P<name>{_NAMES})(?P<attrs>(?:{_ATTR})*)\s*/?>", _FLAGS)
 
-# Never shown by a browser, so not text either: (start, end) of each.
+# Never shown by a browser, so not text either: (start, end) of each. Browsers
+# also end a comment at "--!>"; missing that hid the text up to the next "-->".
 _HIDDEN = (
-    (re.compile(r"<!--"), re.compile(r"-->")),
+    (re.compile(r"<!--"), re.compile(r"--!?>")),
     (re.compile(rf"<style(?:{_ATTR})*\s*>", _FLAGS), re.compile(r"</style\s*>", _FLAGS)),
     (re.compile(rf"<script(?:{_ATTR})*\s*>", _FLAGS), re.compile(r"</script\s*>", _FLAGS)),
 )

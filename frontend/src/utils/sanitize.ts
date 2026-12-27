@@ -17,7 +17,7 @@ const HAS_TAG = new RegExp(TAG, "i");
 const TYPED_LT = new RegExp(`(?!${TAG})<`, "gi");
 // Never shown by a browser, so not text either.
 const HIDDEN = new RegExp(
-  `<!--[\\s\\S]*?-->|<(style|script)(?:${ATTRIBUTE})*\\s*>[\\s\\S]*?<\\/\\1\\s*>`,
+  `<!--[\\s\\S]*?--!?>|<(style|script)(?:${ATTRIBUTE})*\\s*>[\\s\\S]*?<\\/\\1\\s*>`,
   "gi",
 );
 
