@@ -4,6 +4,12 @@ export interface VersionInfo {
   environment: string;
 }
 
+// GET /version/database-status — admin only.
+export interface DatabaseStatus {
+  // "<revision> <what it does>", oldest first; empty when up to date.
+  pending_migrations: string[];
+}
+
 // GET /version/update-status — admin only (backend app/schemas/version.py).
 export interface UpdateStatus {
   // False when the check is switched off; disabled_by says which switch.

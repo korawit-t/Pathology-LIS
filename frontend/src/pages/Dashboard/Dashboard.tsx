@@ -44,6 +44,7 @@ import ChangePasswordModal from "../../components/auth/ChangePasswordModal";
 import MfaSettingsModal from "../../components/auth/MfaSettingsModal";
 import StaleChunkBoundary from "../../components/StaleChunkBoundary";
 import UpdateAvailableButton from "../../components/Layout/UpdateAvailableButton";
+import PendingMigrationsAlert from "../../components/Layout/PendingMigrationsAlert";
 import { hasRole } from "../../utils/hasRole";
 import {
   LEAVE_CONFIRM_Z_INDEX,
@@ -377,6 +378,7 @@ const Dashboard: React.FC = () => {
             overflow: "initial", // ช่วยเรื่อง Sticky bar ในหน้า Gross
           }}
         >
+          <PendingMigrationsAlert isAdmin={hasRole(user, "admin")} />
           {/* resetKey, not key: several views share one page component, and a
               key would remount it on every switch between them. */}
           <StaleChunkBoundary resetKey={currentView}>

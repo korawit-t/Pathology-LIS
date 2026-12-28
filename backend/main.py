@@ -85,20 +85,22 @@ import app.his_adapters as his_adapters
 import app.his_inbox as his_inbox_config
 from app.db.database import SessionLocal
 from app.services.his_hospital import warn_if_his_hospital_unknown
+from app.services.schema_check import warn_if_migrations_pending
 
 import logging as _logging
 _lifespan_logger = _logging.getLogger(__name__)
 
 
-def _warn_if_his_hospital_unknown() -> None:
-    """A log line only: it must never be what stops the server starting."""
-    db = SessionLocal()
-    try:
-        warn_if_his_hospital_unknown(db)
-    except Exception:
-        _lifespan_logger.exception("Could not check which hospital the HIS belongs to")
-    finally:
-        db.close()
+def _startup_checks() -> None:
+    """Log lines only: none of them may be what stops the server starting."""
+    for check in (warn_if_migrations_pending, warn_if_his_hospital_unknown):
+        db = SessionLocal()
+        try:
+            check(db)
+        except Exception:
+            _lifespan_logger.exception("Startup check %s failed", check.__name__)
+        finally:
+            db.close()
 
 
 # Runs this app's in-process background poll loops (outbound HIS export
@@ -109,7 +111,7 @@ def _warn_if_his_hospital_unknown() -> None:
 # Celery/APScheduler/Redis — see app/his_export/README.md).
 @asynccontextmanager
 async def app_lifespan(app: FastAPI):
-    await asyncio.to_thread(_warn_if_his_hospital_unknown)
+    await asyncio.to_thread(_startup_checks)
     tasks = [
         asyncio.create_task(run_his_export_worker()),
         asyncio.create_task(run_scheduled_notifications_worker()),
