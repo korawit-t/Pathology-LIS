@@ -87,8 +87,16 @@ const type = (label: string, value: string) => fireEvent.change(field(label), { 
 // button and its parents, which on this page now and then takes 5 s for one
 // lookup (18 s on CI) instead of 40 ms.
 const buttonOf = (text: HTMLElement) => text.closest("button")!;
+// Not counting a dialog that is closing: jsdom never ends its fade, so it stays
+// in the page and would be taken for the one that opens next.
+const onScreen = (name: RegExp | string) =>
+  waitFor(() => {
+    const open = screen.getAllByText(name).filter((el) => !el.closest(".ant-zoom-leave"));
+    expect(open).toHaveLength(1);
+    return open[0];
+  });
 const press = async (name: RegExp | string) => {
-  const button = buttonOf(await screen.findByText(name));
+  const button = buttonOf(await onScreen(name));
   await waitFor(() => expect(button).not.toHaveClass("ant-btn-loading"));
   await act(async () => { fireEvent.click(button); });
 };
@@ -261,7 +269,7 @@ describe("GrossEditView when a colleague saved the same specimen", () => {
 
     // Still asked on the next save, not written over.
     await press("Save Draft");
-    expect(await screen.findByText("Replace it with mine")).toBeInTheDocument();
+    expect(await onScreen("Replace it with mine")).toBeInTheDocument();
     expect(specimenOf(A).gross_description).toBe("theirs");
   });
 
