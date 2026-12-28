@@ -34,7 +34,7 @@ from app.dependencies.auth import (
 )
 from app.models.user import User
 from app.models.nongyne_cyto_report import NongyneCytoReport
-from app.core.roles import CAN_SIGN_OUT_NONGYNE_CYTO, CAN_READ_NONGYNE_CYTO_REPORT, CAN_READ_UNRELEASED_WORK
+from app.core.roles import CAN_SIGN_OUT_NONGYNE_CYTO, CAN_READ_NONGYNE_CYTO_REPORT, CAN_READ_UNRELEASED_NONGYNE_CYTO
 from pydantic import BaseModel
 from app.crud.report_archive import get_nongyne_archive
 from app.schemas.archive import ArchivePage
@@ -97,7 +97,7 @@ def read_all_reports(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    released_only = sees_only_released_results(current_user)
+    released_only = sees_only_released_results(current_user, CAN_READ_NONGYNE_CYTO_REPORT)
     if released_only:
         status = "published"  # the print queue's own filter; nothing else is theirs to see
     reports = get_all_reports(
@@ -110,7 +110,7 @@ def read_all_reports(
         unprinted_first=unprinted_first,
         exclude_cancelled_cases=released_only,
     )
-    return released_view(current_user, reports, NongyneCytoReportPagination)
+    return released_view(current_user, reports, NongyneCytoReportPagination, CAN_READ_NONGYNE_CYTO_REPORT)
 
 
 @router.get("/archive", response_model=ArchivePage)
@@ -132,7 +132,7 @@ def read_nongyne_archive(
         hospital_ids = [hospital_id] if hospital_id is not None else None
     return get_nongyne_archive(
         db, page=page, size=size, search=search, hospital_ids=hospital_ids, clinician=clinician,
-        published_only=sees_only_released_results(current_user),
+        published_only=sees_only_released_results(current_user, CAN_READ_NONGYNE_CYTO_REPORT),
     )
 
 
@@ -179,12 +179,12 @@ def read_report_history(case_id: int, db: Session = Depends(get_db), current_use
     assert_hospital_scoped_access(current_user, case.hospital_id if case else None)
 
     reports = get_reports_by_case(db, case_id=case_id)
-    if sees_only_released_results(current_user):
+    if sees_only_released_results(current_user, CAN_READ_NONGYNE_CYTO_REPORT):
         reports = [r for r in reports if r.status == "published" and not case.is_cancelled]
-    return released_view(current_user, reports, List[NongyneCytoReportResponse])
+    return released_view(current_user, reports, List[NongyneCytoReportResponse], CAN_READ_NONGYNE_CYTO_REPORT)
 
 
-@router.get("/pending-cosign", response_model=NongyneCytoReportPagination, dependencies=[Depends(CAN_READ_UNRELEASED_WORK)])
+@router.get("/pending-cosign", response_model=NongyneCytoReportPagination, dependencies=[Depends(CAN_READ_UNRELEASED_NONGYNE_CYTO)])
 def read_pending_cosign_worklist_nongyne(
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
@@ -203,11 +203,11 @@ def read_report(report_id: int, db: Session = Depends(get_db), current_user: Use
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
     assert_hospital_scoped_access(current_user, report_hospital_id(report))
-    assert_report_released(current_user, report)
+    assert_report_released(current_user, report, CAN_READ_NONGYNE_CYTO_REPORT)
     return report
 
 
-@router.post("/cases/{case_id}/preview-data", dependencies=[Depends(CAN_READ_UNRELEASED_WORK)])
+@router.post("/cases/{case_id}/preview-data", dependencies=[Depends(CAN_READ_UNRELEASED_NONGYNE_CYTO)])
 def preview_report_data(case_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     from app.models.nongyne_cyto_case import NongyneCytologyCase
 
@@ -220,7 +220,7 @@ def preview_report_data(case_id: int, db: Session = Depends(get_db), current_use
     return data
 
 
-@router.get("/cases/{case_id}/preview-pdf", dependencies=[Depends(CAN_READ_UNRELEASED_WORK)])
+@router.get("/cases/{case_id}/preview-pdf", dependencies=[Depends(CAN_READ_UNRELEASED_NONGYNE_CYTO)])
 def preview_report_pdf(
     case_id: int,
     db: Session = Depends(get_db),
@@ -264,7 +264,7 @@ def get_report_pdf(
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
     assert_hospital_scoped_access(current_user, report_hospital_id(report))
-    assert_report_released(current_user, report)
+    assert_report_released(current_user, report, CAN_READ_NONGYNE_CYTO_REPORT)
 
     data = get_nongyne_snapshot_pdf_data(db, report)
 

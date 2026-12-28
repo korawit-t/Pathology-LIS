@@ -14,7 +14,7 @@ from app.dependencies.auth import (
     assert_hospital_scoped_access,
     get_scoped_hospital_ids,
 )
-from app.core.roles import CAN_WRITE_REPORT, CAN_READ_REPORT, CAN_READ_UNRELEASED_WORK
+from app.core.roles import CAN_WRITE_REPORT, CAN_READ_REPORT, CAN_READ_UNRELEASED_REPORT
 from app.dependencies.step_up import require_step_up
 from app.models.surgical_case import SurgicalCase
 from app.models.surgical_specimen import SurgicalSpecimen
@@ -34,7 +34,7 @@ router = APIRouter(prefix="/surgical-diagnoses", tags=["Surgical Diagnoses"])
 @router.get(
     "/specimen/{specimen_id}",
     response_model=List[SurgicalDiagnosisResponse],
-    dependencies=[Depends(CAN_READ_REPORT), Depends(CAN_READ_UNRELEASED_WORK)],
+    dependencies=[Depends(CAN_READ_REPORT), Depends(CAN_READ_UNRELEASED_REPORT)],
 )
 def get_cumulative_diagnoses(
     specimen_id: int,
@@ -55,7 +55,7 @@ def get_cumulative_diagnoses(
 @router.get(
     "/case/{case_id}",
     response_model=List[SurgicalDiagnosisResponse],
-    dependencies=[Depends(CAN_READ_REPORT), Depends(CAN_READ_UNRELEASED_WORK)],
+    dependencies=[Depends(CAN_READ_REPORT), Depends(CAN_READ_UNRELEASED_REPORT)],
 )
 def get_case_diagnoses(
     case_id: int,
@@ -118,7 +118,7 @@ def delete_case_level_draft(case_id: int, db: Session = Depends(get_db)):
 @router.get(
     "/patient/{patient_id}",
     response_model=List[SurgicalDiagnosisResponse],
-    dependencies=[Depends(CAN_READ_REPORT), Depends(CAN_READ_UNRELEASED_WORK)],
+    dependencies=[Depends(CAN_READ_REPORT), Depends(CAN_READ_UNRELEASED_REPORT)],
 )
 def get_patient_historical_diagnoses(
     patient_id: int,

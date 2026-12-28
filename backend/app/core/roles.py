@@ -33,7 +33,11 @@ CAN_READ_REPORT = RoleChecker(["admin", "lab_manager", "pathologist", "senior_pa
 # previews, diagnosis entries, co-sign worklists, tumor-registry coding). The
 # read roles include register, the front desk, which only ever sees a result
 # once it is published, like the referring side (CLINICIAN_FACING_ROLES).
+# Use the one made for the route's read role, so that an account with several
+# roles gets what one of them would (sees_only_released_results).
+# CAN_READ_UNRELEASED_WORK is for routes with no read role.
 CAN_READ_UNRELEASED_WORK = NotForReleasedOnlyAccounts()
+CAN_READ_UNRELEASED_REPORT = NotForReleasedOnlyAccounts(CAN_READ_REPORT)
 
 # Attaching the PDF an external lab sent back is clerical work — whoever opens
 # the envelope does it. Kept separate from CAN_WRITE_REPORT because that gate
@@ -50,6 +54,7 @@ CAN_APPROVE = RoleChecker(["senior_pathologist", "admin"])
 # --- สิทธิ์สำหรับ Gyne Cytology ---
 CAN_WRITE_GYNE_CYTO_REPORT = RoleChecker(["admin", "pathologist", "senior_pathologist", "cytotechnologist", "lab_manager"])
 CAN_READ_GYNE_CYTO_REPORT = RoleChecker(["admin", "pathologist", "senior_pathologist", "cytotechnologist", "lab_manager", "register", "hospital", "clinician"])
+CAN_READ_UNRELEASED_GYNE_CYTO = NotForReleasedOnlyAccounts(CAN_READ_GYNE_CYTO_REPORT)
 CAN_APPROVE_GYNE_CYTO = RoleChecker(["admin", "senior_pathologist", "cytotechnologist"])
 # Completing a gyne QC review (agree / disagree on a case in pending_review) is
 # the pathologist's verdict on someone else's screening, so it is narrower than
@@ -68,6 +73,7 @@ CAN_WRITE_NONGYNE_CYTO_REPORT = RoleChecker(["admin", "pathologist", "senior_pat
 # Mirrored in the frontend as NONGYNE_SIGN_OUT_ROLES (constants/roles.constants.ts).
 CAN_SIGN_OUT_NONGYNE_CYTO = RoleChecker(["admin", "pathologist", "senior_pathologist"])
 CAN_READ_NONGYNE_CYTO_REPORT = RoleChecker(["admin", "pathologist", "senior_pathologist", "cytotechnologist", "lab_manager", "register", "hospital", "clinician"])
+CAN_READ_UNRELEASED_NONGYNE_CYTO = NotForReleasedOnlyAccounts(CAN_READ_NONGYNE_CYTO_REPORT)
 # Cytotechnologists screen non-gyne specimens and can approve, same as gyne.
 # Defined separately so it can be tightened independently if lab policy changes.
 CAN_APPROVE_NONGYNE_CYTO = RoleChecker(["admin", "senior_pathologist", "cytotechnologist"])

@@ -159,10 +159,12 @@ class RoleChecker:
         record a refusal before reporting it."""
         if not user:
             return False
-        user_roles = set(user.roles if isinstance(user.roles, list) else [])
-        if self.admin_bypass and "admin" in user_roles:
+        return self.allows_roles(set(user.roles if isinstance(user.roles, list) else []))
+
+    def allows_roles(self, roles: Set[str]) -> bool:
+        if self.admin_bypass and "admin" in roles:
             return True
-        return bool(user_roles.intersection(self.allowed_roles))
+        return bool(roles.intersection(self.allowed_roles))
 
     def __call__(self, user: User = Depends(get_current_active_user)):
         if not user:
@@ -204,15 +206,34 @@ EXTERNAL_ROLES = {"clinician", "hospital"}
 CLINICIAN_FACING_ROLES = EXTERNAL_ROLES | {"register"}
 
 
-def sees_only_released_results(current_user: User) -> bool:
-    """True for an account that may only see a result once it is signed out
-    (any role in CLINICIAN_FACING_ROLES), the same test the out-lab PDF
-    endpoints make."""
-    roles = current_user.roles if isinstance(current_user.roles, list) else []
-    return bool(CLINICIAN_FACING_ROLES.intersection(roles))
+def sees_only_released_results(
+    current_user: User, read_role: Optional[RoleChecker] = None
+) -> bool:
+    """True for an account that may only see a result once it is signed out: it
+    has a role in CLINICIAN_FACING_ROLES and no other role that opens the same
+    route.
+
+    Roles add up. In a small lab one person screens cytology and registers
+    cases, and an account with both used to be held to the front desk's rule:
+    its own draft came back 403 and couldn't be saved again.
+
+    ``read_role`` is the role gate of the route, and has to be passed where
+    there is one. Without it a role that can't open the route by itself would
+    lift the rule: "gross" may not read surgical reports and "register" may
+    read released ones only, so an account with both reads released ones only.
+    """
+    roles = set(current_user.roles if isinstance(current_user.roles, list) else [])
+    if not roles & CLINICIAN_FACING_ROLES:
+        return False
+    other_roles = roles - CLINICIAN_FACING_ROLES
+    if read_role is None:
+        return not other_roles
+    return not read_role.allows_roles(other_roles)
 
 
-def assert_report_released(current_user: User, report) -> None:
+def assert_report_released(
+    current_user: User, report, read_role: Optional[RoleChecker] = None
+) -> None:
     """Refuse an unpublished surgical/gyne/non-gyne report, or one whose case
     was cancelled, to an account that only sees signed-out results.
 
@@ -224,7 +245,7 @@ def assert_report_released(current_user: User, report) -> None:
     Cancelling a case (wrong patient, wrong HN) leaves its report rows as they
     were, "published" included, so the case is asked as well.
     """
-    if not sees_only_released_results(current_user):
+    if not sees_only_released_results(current_user, read_role):
         return
     if report.case is not None and report.case.is_cancelled:
         raise HTTPException(
@@ -246,12 +267,16 @@ class NotForReleasedOnlyAccounts:
 
     The read roles (CAN_READ_REPORT and the cyto ones) include register,
     which is internal staff, so InternalStaffOnly lets it through: without
-    this the front desk could read any case's draft diagnosis. Applied as
-    roles.CAN_READ_UNRELEASED_WORK, next to the route's read role.
+    this the front desk could read any case's draft diagnosis. Applied as the
+    roles.CAN_READ_UNRELEASED_* constants: the one built on a read role goes
+    next to that role, CAN_READ_UNRELEASED_WORK where there is none.
     """
 
+    def __init__(self, read_role: Optional[RoleChecker] = None):
+        self.read_role = read_role
+
     def __call__(self, current_user: User = Depends(get_current_user)) -> User:
-        if sees_only_released_results(current_user):
+        if sees_only_released_results(current_user, self.read_role):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
         return current_user
 

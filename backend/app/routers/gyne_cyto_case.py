@@ -22,11 +22,11 @@ from app.crud import gyne_cyto_case as crud
 from app.crud.consult_pdf import save_consult_pdf, clear_consult_pdf
 from app.dependencies.step_up import require_step_up
 from app.dependencies.auth import (
-    CLINICIAN_FACING_ROLES,
     InternalStaffOnly,
     get_current_user,
     assert_hospital_scoped_access,
     get_scoped_hospital_ids,
+    sees_only_released_results,
 )
 from app.core.roles import (
     CAN_UPLOAD_OUTLAB_RESULT,
@@ -536,10 +536,10 @@ def get_outlab_test_result(
     assert_hospital_scoped_access(current_user, case.hospital_id)
     if not case.out_lab_result_pdf_path:
         raise HTTPException(status_code=404, detail="No outlab test result uploaded for this case.")
-    user_roles = current_user.roles if isinstance(current_user.roles, list) else []
-    if CLINICIAN_FACING_ROLES.intersection(user_roles) and not case.outlab_result_approved_at:
+    released_only = sees_only_released_results(current_user)
+    if released_only and not case.outlab_result_approved_at:
         raise HTTPException(status_code=403, detail="This result is awaiting pathologist sign-off.")
-    if CLINICIAN_FACING_ROLES.intersection(user_roles) and case.is_cancelled:
+    if released_only and case.is_cancelled:
         raise HTTPException(
             status_code=403,
             detail="This case was cancelled, so its result is no longer valid. Please contact the laboratory.",
