@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel
 
@@ -24,3 +24,9 @@ class UpdateStatus(BaseModel):
     # Why enabled is False: UPDATE_CHECK_REPO=off in .env, or the
     # notify_new_release system setting.
     disabled_by: Optional[Literal["env", "setting"]] = None
+
+
+class DatabaseStatus(BaseModel):
+    """GET /version/database-status — migrations the database still lacks."""
+
+    pending_migrations: List[str]
