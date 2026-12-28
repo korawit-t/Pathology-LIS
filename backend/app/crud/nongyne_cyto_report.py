@@ -11,6 +11,7 @@ from app.utils.signatures import (
     signers_left_out,
 )
 from app.utils.storage_paths import find_for_report
+from app.utils.html_text import clean_report_html, is_blank_html
 from app.utils.report_round_heading import round_heading_html
 from app.models.nongyne_cyto_report import NongyneCytoReport, NongyneReportStatus, NongyneReportType, NongyneReportSigner
 from app.models.nongyne_cyto_case import NongyneCytologyCase
@@ -28,7 +29,6 @@ from fastapi import HTTPException
 from dateutil.relativedelta import relativedelta
 from typing import List
 import base64
-import re
 from app.crud import his_export_log as his_export_crud
 from app.crud import outlab_consult_request as consult_crud
 from app.crud import cyto_path_correlation as cyto_path_qc
@@ -298,7 +298,7 @@ def prepare_nongyne_report_data(db: Session, case_id: int):
                 d.entry_type,
                 d.revision_reason,
             )
-            + f"<div>{d.diagnosis or ''}</div>"
+            + f"<div>{clean_report_html(d.diagnosis) or ''}</div>"
             for d in rounds
         )
         if rounds
@@ -569,13 +569,6 @@ def _get_image_base64(image_url: str, max_width: int = 800) -> str | None:
         return None
 
 
-def _is_blank_richtext(html: str | None) -> bool:
-    """True if rich-text HTML has no visible content (e.g. just empty <p></p> tags)."""
-    if not html:
-        return True
-    return re.sub(r"<[^>]*>", "", html).replace("&nbsp;", "").strip() == ""
-
-
 def _current_lab_header(hospital, settings) -> dict:
     """Lab name/address/footer/logo as current settings would draw them — the case's
     hospital when it has use_custom_report_header, else the master SystemSetting.
@@ -642,13 +635,13 @@ def _enrich_report_data(data: dict, db: Session, case_id: int, images: list | No
     data["diagnosis_summary"] = data.get("diagnosis") or data.get("diagnosis_summary") or ""
 
     raw_gross = data.get("gross_description") or data.get("gross_description_summary") or ""
-    data["gross_description_summary"] = "" if _is_blank_richtext(raw_gross) else raw_gross
+    data["gross_description_summary"] = "" if is_blank_html(raw_gross) else raw_gross
 
     raw_micro = data.get("microscopic_description") or data.get("microscopic_summary") or ""
-    data["microscopic_summary"] = "" if _is_blank_richtext(raw_micro) else raw_micro
+    data["microscopic_summary"] = "" if is_blank_html(raw_micro) else raw_micro
 
     raw_comment = data.get("comment") or data.get("comment_summary") or ""
-    data["comment_summary"] = "" if _is_blank_richtext(raw_comment) else raw_comment
+    data["comment_summary"] = "" if is_blank_html(raw_comment) else raw_comment
 
     actual_case_status = db_case_obj.status if db_case_obj else None
 

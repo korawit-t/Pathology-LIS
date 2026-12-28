@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import {
   Popover,
   Form,
@@ -185,6 +185,10 @@ interface ReportMasterControlProps {
   compact?: boolean;
   specimens: SurgicalSpecimen[];
   showSpecimenName: boolean;
+  /** Whether the format / update type panel is open. The page opens it when
+   * sign-off needs the reason that is typed there. */
+  panelOpen: boolean;
+  onPanelOpenChange: (open: boolean) => void;
 }
 
 const ReportMasterControl: React.FC<ReportMasterControlProps> = ({
@@ -195,16 +199,18 @@ const ReportMasterControl: React.FC<ReportMasterControlProps> = ({
   hasOriginalSigned,
   specimens = [],
   showSpecimenName,
+  panelOpen,
+  onPanelOpenChange,
 }) => {
   const form = Form.useFormInstance();
   const maxOrder = reports.length > 0 ? Math.max(...reports.map((r) => r.diagnosis_order ?? 0)) : 0;
   const maxOrderAllSigned = maxOrder > 0 && reports.filter((r) => (r.diagnosis_order ?? 0) === maxOrder).every((r) => r.status === "signed");
   const nextOrder = maxOrder === 0 ? 1 : maxOrderAllSigned ? maxOrder + 1 : maxOrder;
 
-  const [controlOpen, setControlOpen] = useState(false);
-
+  // Preserved: the field itself is only on the page once the panel was opened.
   const currentEntryType =
-    Form.useWatch<string>("global_entry_type", form) || "Addendum";
+    Form.useWatch<string>("global_entry_type", { form, preserve: true }) || "Addendum";
+  const reasonRequired = currentEntryType !== "Addendum";
 
   const getUpdateTypeHintContent = (
     specimens: SurgicalSpecimen[],
@@ -394,7 +400,7 @@ const ReportMasterControl: React.FC<ReportMasterControlProps> = ({
               <button
                 key={key}
                 disabled={isLocked}
-                onClick={() => { if (!isLocked) { setDiagnosisMode(key); setControlOpen(false); } }}
+                onClick={() => { if (!isLocked) { setDiagnosisMode(key); onPanelOpenChange(false); } }}
                 style={{
                   border: `2px solid ${isActive ? cfg.color : "#e8e8e8"}`,
                   borderRadius: 8,
@@ -436,26 +442,37 @@ const ReportMasterControl: React.FC<ReportMasterControlProps> = ({
                 <InfoCircleOutlined style={{ fontSize: "12px", marginLeft: 6, color: "#1890ff", cursor: "help", opacity: 0.8 }} />
               </Popover>
             </div>
-            <Select
-              value={currentEntryType}
-              onChange={(val) => form.setFieldsValue({ global_entry_type: val })}
-              style={{ width: 160 }}
-              disabled={isLocked}
-              options={[
-                { value: "Addendum", label: (<Space><PlusCircleOutlined style={{ fontSize: "12px", color: "#1890ff" }} /><Text style={{ fontSize: "13px", color: "#1890ff" }}>Addendum</Text></Space>) },
-                { value: "Corrected", label: (<Space><CheckCircleOutlined style={{ fontSize: "12px", color: "#13c2c2" }} /><Text style={{ fontSize: "13px", color: "#13c2c2" }}>Corrected</Text></Space>) },
-                { value: "Revised", label: (<Space><WarningOutlined style={{ fontSize: "12px", color: "#ff4d4f" }} /><Text style={{ fontSize: "13px", color: "#ff4d4f" }}>Revised</Text></Space>) },
-              ]}
-            />
+            <Form.Item name="global_entry_type" initialValue="Addendum" style={{ marginBottom: 0 }}>
+              <Select
+                style={{ width: 160 }}
+                disabled={isLocked}
+                options={[
+                  { value: "Addendum", label: (<Space><PlusCircleOutlined style={{ fontSize: "12px", color: "#1890ff" }} /><Text style={{ fontSize: "13px", color: "#1890ff" }}>Addendum</Text></Space>) },
+                  { value: "Corrected", label: (<Space><CheckCircleOutlined style={{ fontSize: "12px", color: "#13c2c2" }} /><Text style={{ fontSize: "13px", color: "#13c2c2" }}>Corrected</Text></Space>) },
+                  { value: "Revised", label: (<Space><WarningOutlined style={{ fontSize: "12px", color: "#ff4d4f" }} /><Text style={{ fontSize: "13px", color: "#ff4d4f" }}>Revised</Text></Space>) },
+                ]}
+              />
+            </Form.Item>
           </div>
           <div style={{ flex: 1, minWidth: 220 }}>
             <div style={{ marginBottom: "6px" }}>
               <Text strong style={{ fontSize: "11px", color: "#8c8c8c" }}>REASON FOR UPDATE</Text>
             </div>
-            <Form.Item name="global_revision_reason" style={{ marginBottom: 0 }}>
+            <Form.Item
+              name="global_revision_reason"
+              style={{ marginBottom: 0 }}
+              dependencies={["global_entry_type"]}
+              rules={[
+                {
+                  required: reasonRequired,
+                  whitespace: reasonRequired,
+                  message: `Give the reason. It is printed on the ${currentEntryType} report.`,
+                },
+              ]}
+            >
               <Input
                 variant="outlined"
-                placeholder={currentEntryType !== "Addendum" ? "Required reason for update..." : "Optional notes..."}
+                placeholder={reasonRequired ? "Required reason for update..." : "Optional notes..."}
                 style={{ borderRadius: "6px", background: "#ffffff", height: "32px" }}
                 disabled={isLocked}
               />
@@ -508,8 +525,8 @@ const ReportMasterControl: React.FC<ReportMasterControlProps> = ({
         <Popover
           content={controlBarContent}
           trigger="click"
-          open={controlOpen}
-          onOpenChange={setControlOpen}
+          open={panelOpen}
+          onOpenChange={onPanelOpenChange}
           placement="bottomRight"
         >
           <button
@@ -517,7 +534,7 @@ const ReportMasterControl: React.FC<ReportMasterControlProps> = ({
               border: "1px solid #d9d9d9",
               borderRadius: 6,
               padding: "4px 8px",
-              background: controlOpen ? "#f0f0f0" : "#fafafa",
+              background: panelOpen ? "#f0f0f0" : "#fafafa",
               cursor: "pointer",
               display: "flex",
               alignItems: "center",
@@ -530,15 +547,13 @@ const ReportMasterControl: React.FC<ReportMasterControlProps> = ({
             <SettingOutlined style={{ fontSize: 14 }} />
             <Text style={{ fontSize: 12, color: "#595959" }}>
               {MODE_CONFIG[diagnosisMode].label}
+              {hasOriginalSigned && ` · ${currentEntryType}`}
             </Text>
           </button>
         </Popover>
       </div>
 
       {/* Hidden Fields */}
-      <Form.Item name="global_entry_type" noStyle initialValue="Addendum">
-        <input type="hidden" />
-      </Form.Item>
       <Form.Item name="global_entry_active" initialValue={true} hidden />
       <Divider style={{ margin: 0, opacity: 0.6 }} />
     </div>

@@ -19,7 +19,7 @@ ROUND_HEADING_CLASS = "report-round-heading"
 
 # A round holding several entry types takes the first of these it contains.
 _LABELLED_TYPES = ("Revised", "Corrected", "Addendum")
-_TYPES_WITH_REASON = ("Revised", "Corrected")
+TYPES_WITH_REASON = ("Revised", "Corrected")
 
 
 def round_label(entry_types: Iterable[Optional[str]]) -> str:
@@ -39,7 +39,7 @@ def round_heading_html(
     # unescaped (| safe), so a reason like "<5% cellularity" would break it.
     reason = (
         f" ({escape(revision_type)} Reason: {escape(revision_reason)})"
-        if revision_type in _TYPES_WITH_REASON and revision_reason
+        if revision_type in TYPES_WITH_REASON and revision_reason
         else ""
     )
     return (

@@ -140,6 +140,8 @@ export interface SurgicalBlockLite {
 // สำหรับข้อมูลที่ถูกเลือกมาแล้วในหน้าหลัก
 export interface ScannedBlock {
   id: number;
+  accession_no?: string;
+  /** Accession no and block, "S26-00001 A1" */
   code: string;
   is_decal: boolean;
   scannedAt: string;

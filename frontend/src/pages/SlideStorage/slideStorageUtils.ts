@@ -4,6 +4,7 @@ import type {
   SlideStorageDetailResponse,
   StainCategory,
 } from "../../types/slideStorage";
+import { normalizeCode } from "../../utils/blockScan";
 
 export const CATEGORY_LABEL: Record<StainCategory, string> = {
   HE: "H&E",
@@ -12,11 +13,6 @@ export const CATEGORY_LABEL: Record<StainCategory, string> = {
   Gyne: "Gyne Cytology",
   NonGyne: "Non-Gyne Cytology",
 };
-
-/** Scanners vary on case and on the separators they emit, and a hand-typed
- * accession no has its own spacing, so compare on letters and digits only. */
-export const normalizeCode = (value: string): string =>
-  value.toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 export interface PendingSlideMatch {
   slide: PendingStorageSlideNode;

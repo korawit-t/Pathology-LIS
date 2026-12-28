@@ -24,6 +24,7 @@ import {
 } from "@ant-design/icons";
 import dayjs from "dayjs";
 import EmbeddingService from "../../../services/embeddingService";
+import { ambiguousBlockMessage, findScannedBlock } from "../../../utils/blockScan";
 
 const { Text } = Typography;
 
@@ -56,39 +57,36 @@ const CreateEmbeddingRun = ({ onBack }) => {
 
   const handleScan = (e) => {
     e.preventDefault();
-    if (!barcodeInput) return;
+    const result = findScannedBlock(
+      pendingData.flatMap((specimen) =>
+        (specimen.children ?? []).map((block) => ({
+          accessionNo: specimen.code,
+          blockCode: block.code,
+          item: { ...block, accession_no: specimen.code },
+        })),
+      ),
+      barcodeInput,
+    );
+    if (!result) return;
+    setBarcodeInput("");
 
-    let foundBlock = null;
-    let parentAcc = "";
-    pendingData.forEach((specimen) => {
-      const block = specimen.children?.find((b) => b.code === barcodeInput);
-      if (block) {
-        foundBlock = block;
-        parentAcc = specimen.code;
-      }
-    });
-
-    if (!foundBlock) {
-      message.error("Block not found in pending list or already embedded");
-      setBarcodeInput("");
+    if (result.status === "ambiguous") {
+      message.warning(ambiguousBlockMessage(barcodeInput, result.caseCount));
       return;
     }
-
-    if (scannedBlocks.find((b) => b.id === foundBlock.id)) {
+    if (result.status === "not_found") {
+      message.error("Block not found in pending list or already embedded");
+      return;
+    }
+    if (scannedBlocks.find((b) => b.id === result.item.id)) {
       message.warning("Block already in the list");
-      setBarcodeInput("");
       return;
     }
 
     setScannedBlocks([
-      {
-        ...foundBlock,
-        accession_no: parentAcc,
-        scannedAt: dayjs().format("HH:mm:ss"),
-      },
+      { ...result.item, scannedAt: dayjs().format("HH:mm:ss") },
       ...scannedBlocks,
     ]);
-    setBarcodeInput("");
   };
 
   const handleModalOk = () => {

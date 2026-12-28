@@ -204,9 +204,20 @@ export const useSurgicalReport = (
         ];
       }
 
+      // A signed report keeps its own type and reason; the one after it starts
+      // as an Addendum.
+      const updateOnRecord = allFetchedDiags.find(
+        (d: SurgicalDiagnosis) =>
+          effectiveOrder > 1 &&
+          d.diagnosis_order === effectiveOrder &&
+          (d.status !== "signed" || (!!activeReport && activeReport.status !== "draft")),
+      );
+
       const masterValues: Record<string, unknown> = {
         case_id: caseData.id,
         diagnosis_mode: detectedMode,
+        global_entry_type: updateOnRecord?.entry_type ?? "Addendum",
+        global_revision_reason: updateOnRecord?.revision_reason ?? "",
         // 🚩 เซต Global Pathologists จากก้อนที่เราหาได้ด้านบน
         global_pathologists: currentSigners,
         case_diagnosis_text:
@@ -553,7 +564,7 @@ export const useSurgicalReport = (
       }
 
       // 1. ดึงข้อมูลล่าสุดทั้งหมดที่หมอพิมพ์ค้างไว้ใน Form
-      const values = await form.validateFields();
+      await form.validateFields();
 
       // 2. เตรียม Payload
       const payload = prepareBulkSavePayload({
@@ -565,9 +576,6 @@ export const useSurgicalReport = (
         baseGross: { ...loadedGross.current },
         finalizeData,
       });
-
-      // แนบเหตุผลการแก้ไข (ถ้ามี)
-      payload.global_revision_reason = values.global_revision_reason;
 
       // 3. ยิง API "One-Stop Service"
       await SurgicalReportService.finalizeAndSnapshot(

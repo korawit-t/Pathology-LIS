@@ -84,4 +84,68 @@ describe("ProcessOutModal", () => {
 
     expect(confirmButton()).toBeDisabled();
   });
+
+  describe("scanning a run with the same block of two cases", () => {
+    const scan = (code: string) => {
+      const input = screen.getByPlaceholderText("Scan block barcode...");
+      fireEvent.change(input, { target: { value: code } });
+      fireEvent.keyDown(input, { key: "Enter", code: "Enter", keyCode: 13 });
+      fireEvent.keyUp(input, { key: "Enter", code: "Enter", keyCode: 13 });
+    };
+
+    beforeEach(() => {
+      const block = (id: number, accession_no: string, block_code: string) => ({
+        id,
+        accession_no,
+        block_code,
+        specimen_label: block_code,
+        block_no: 1,
+      });
+      (TissueProcessingService.getRunById as ReturnType<typeof vi.fn>).mockResolvedValue({
+        id: 1,
+        run_number: "PR-20261227-01",
+        block_in_total: 3,
+        items: [
+          { id: 10, block_id: 101, block: block(101, "S26-00001", "A1") },
+          { id: 11, block_id: 102, block: block(102, "S26-00002", "A1") },
+          { id: 12, block_id: 103, block: block(103, "S26-00003", "B") },
+        ],
+      });
+      render(
+        <AntdApp>
+          <ProcessOutModal runId={1} open onClose={vi.fn()} onSuccess={vi.fn()} />
+        </AntdApp>,
+      );
+    });
+
+    /** The case numbers of the rows marked as verified. */
+    const verified = () =>
+      Array.from(document.querySelectorAll(".ant-list-item"))
+        .filter((row) => row.textContent!.includes("Verified"))
+        .map((row) => row.querySelector(".ant-tag")!.textContent);
+
+    it("verifies the block of the case that was scanned", async () => {
+      await screen.findByText("S26-00002");
+      scan("S26-00002 A1");
+
+      expect(await screen.findByText("Block S26-00002 A1 scanned successfully")).toBeInTheDocument();
+      expect(verified()).toEqual(["S26-00002"]);
+    });
+
+    it("doesn't verify the first case's block for a bare A1", async () => {
+      await screen.findByText("S26-00002");
+      scan("A1");
+
+      expect(await screen.findByText(/"A1" is in 2 cases/)).toBeInTheDocument();
+      expect(verified()).toEqual([]);
+    });
+
+    it("shows the block by the label it is printed with", async () => {
+      expect(await screen.findByText("Block: B")).toBeInTheDocument();
+      scan("B");
+
+      expect(await screen.findByText("Block S26-00003 B scanned successfully")).toBeInTheDocument();
+      expect(verified()).toEqual(["S26-00003"]);
+    });
+  });
 });

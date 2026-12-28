@@ -114,6 +114,7 @@ const SurgicalReportForm: React.FC<Props> = ({
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   const [isFinalizeModalOpen, setIsFinalizeModalOpen] = useState(false);
+  const [formatPanelOpen, setFormatPanelOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
 
   const [consultPdfPopupOpen, setConsultPdfPopupOpen] = useState(false);
@@ -142,6 +143,19 @@ const handleOpenFinalizeModal = async () => {
     // the case unsignable: the editor is locked, so the warning can never clear.
     if (isConsultEditorLocked) {
       setIsFinalizeModalOpen(true);
+      return;
+    }
+
+    // Printed in the heading, so the server won't sign the report without it.
+    const updateType = form.getFieldValue("global_entry_type");
+    if (
+      hasOriginalSigned &&
+      (updateType === "Revised" || updateType === "Corrected") &&
+      !(form.getFieldValue("global_revision_reason") || "").trim()
+    ) {
+      message.warning(`Fill in the reason for this ${updateType} report before signing off.`);
+      document.getElementById("diagnostic-station")?.scrollIntoView({ block: "start" });
+      setFormatPanelOpen(true);
       return;
     }
 
@@ -968,6 +982,8 @@ const handleOpenFinalizeModal = async () => {
                       hasOriginalSigned={hasOriginalSigned}
                       specimens={surgicalCase?.specimens || []}
                       showSpecimenName={settings?.show_specimen_name}
+                      panelOpen={formatPanelOpen}
+                      onPanelOpenChange={setFormatPanelOpen}
                     />
 
                     {(diagnosisMode === "integrated" ||

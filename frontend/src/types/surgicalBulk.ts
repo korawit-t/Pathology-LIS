@@ -12,6 +12,8 @@ export interface PathologistAssignment {
   role: string;
 }
 
+export type UpdateType = "Addendum" | "Corrected" | "Revised";
+
 export interface BulkSaveDraft {
   case_id: number;
 
@@ -44,9 +46,13 @@ export interface BulkSaveDraft {
   diagnoses: { [specimen_id: string]: DiagnosisData }; // สำหรับรายชิ้น
   case_diagnosis_text?: string | null; // สำหรับ Integrated Mode (CASE level)
 
+  /** What kind of update a report after a signed one is, and why: both are
+   * printed in its heading. The server ignores them for the first report. */
+  global_entry_type?: UpdateType;
+  global_revision_reason?: string | null;
+
   pathologists: PathologistAssignment[];
   signed_by_id?: number | null;
-  global_revision_reason?: string | null;
 
   /** Newest diagnosis row the page has loaded, 0 for none. The server answers
    * 412 when someone has saved the case since. */

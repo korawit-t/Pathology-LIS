@@ -68,7 +68,23 @@ vi.mock("./components/NongyneIHCResultPanel", () => ({ default: trivialMock("moc
 vi.mock("./components/NongyneCytologyImageCaptureModal", () => ({ default: trivialMock("mock-image-capture") }));
 vi.mock("./components/NongyneCytologyImageGrid", () => ({ default: trivialMock("mock-image-grid") }));
 vi.mock("../../components/CytoCorrelationManager", () => ({ default: trivialMock("mock-cyto-correlation") }));
-vi.mock("../../components/Editors/SimpleTiptapEditor", () => ({ default: trivialMock("mock-tiptap-editor") }));
+vi.mock("../../components/Editors/SimpleTiptapEditor", () => ({
+  default: ({
+    value,
+    onChange,
+    placeholder,
+  }: {
+    value?: string;
+    onChange?: (v: string) => void;
+    placeholder?: string;
+  }) => (
+    <textarea
+      aria-label={placeholder}
+      value={value ?? ""}
+      onChange={(e) => onChange?.(e.target.value)}
+    />
+  ),
+}));
 vi.mock("../Pathologist/SurgicalDiagnosticTemplate/DiagnosticTemplateSystem", () => ({ default: trivialMock("mock-diagnostic-template") }));
 vi.mock("../Gross/components/GrossTemplateSystem", () => ({ default: trivialMock("mock-gross-template") }));
 
@@ -125,6 +141,77 @@ describe("NongyneDiagnosisEntryPage", () => {
     renderPage();
     expect(await screen.findByText("N26-00002")).toBeInTheDocument();
     expect(screen.getByTestId("mock-image-grid")).toBeInTheDocument();
+  });
+
+  describe("when the case can't be read", () => {
+    const getDiagnoses = NongyneDiagnosisService.getByCaseId as ReturnType<typeof vi.fn>;
+    const loadError = "This case could not be loaded";
+
+    beforeEach(() => {
+      getDiagnoses.mockReset().mockResolvedValue([{ id: 900, status: "draft", diagnosis: "Atypical" }]);
+    });
+
+    it.each([
+      ["case", () => mockGetById.mockRejectedValueOnce(new Error("network"))],
+      ["diagnosis", () => getDiagnoses.mockRejectedValueOnce(new Error("network"))],
+    ])("offers no form until the %s has been read", async (_, failOnce) => {
+      failOnce();
+      renderPage();
+
+      expect(await screen.findByText(loadError)).toBeInTheDocument();
+      expect(screen.queryByText("Save Draft")).not.toBeInTheDocument();
+      expect(screen.queryByText("Preview PDF")).not.toBeInTheDocument();
+      expect(screen.queryByText("Send to Pathologist")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+      expect(await screen.findByLabelText("Enter diagnosis...")).toHaveValue("Atypical");
+      expect(screen.getByText("N26-00002")).toBeInTheDocument();
+      expect(screen.queryByText(loadError)).not.toBeInTheDocument();
+    });
+  });
+
+  it("goes on writing to the entry it created when the refetch fails", async () => {
+    const getDiagnoses = NongyneDiagnosisService.getByCaseId as ReturnType<typeof vi.fn>;
+    getDiagnoses.mockReset().mockResolvedValueOnce([]).mockRejectedValue(new Error("network"));
+    const create = NongyneDiagnosisService.create as ReturnType<typeof vi.fn>;
+    create.mockResolvedValue({ id: 901, status: "draft", diagnosis: "NILM" });
+    mockGetById.mockResolvedValue(makeCaseData({ specimen_type: "Fluid" }));
+    renderPage();
+    const save = async () => fireEvent.click(await screen.findByText("Save Draft"));
+
+    fireEvent.change(await screen.findByLabelText("Enter diagnosis..."), {
+      target: { value: "NILM" },
+    });
+    await save();
+    await waitFor(() => expect(getDiagnoses).toHaveBeenCalledTimes(2));
+    await save();
+
+    await waitFor(() =>
+      expect(NongyneDiagnosisService.update).toHaveBeenCalledWith(
+        901,
+        expect.objectContaining({ diagnosis: "NILM" }),
+      ),
+    );
+    expect(create).toHaveBeenCalledTimes(1);
+    getDiagnoses.mockReset().mockResolvedValue([]);
+  });
+
+  it("leaves the case as it is when the server refuses the diagnosis", async () => {
+    (NongyneDiagnosisService.getByCaseId as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    (NongyneDiagnosisService.create as ReturnType<typeof vi.fn>).mockRejectedValueOnce({
+      response: { status: 409, data: { detail: "Somebody else saved first." } },
+    });
+    mockGetById.mockResolvedValue(makeCaseData({ specimen_type: "Fluid" }));
+    renderPage();
+
+    fireEvent.change(await screen.findByLabelText("Enter diagnosis..."), {
+      target: { value: "NILM" },
+    });
+    fireEvent.click(screen.getByText("Save Draft"));
+
+    expect(await screen.findByText("Somebody else saved first.")).toBeInTheDocument();
+    expect(NongyneCytologyCaseService.update).not.toHaveBeenCalled();
   });
 
   it("renders the IHC panel when the case is a cell block", async () => {

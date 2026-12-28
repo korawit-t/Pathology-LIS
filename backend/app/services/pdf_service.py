@@ -10,6 +10,7 @@ from weasyprint import HTML
 from weasyprint.text.fonts import FontConfiguration
 from weasyprint.urls import URLFetcher
 
+from app.utils.html_text import clean_report_html
 from app.utils.storage_paths import get_upload_root, same_anchor
 
 try:
@@ -70,9 +71,22 @@ class _ReportURLFetcher(URLFetcher):
             raise ValueError(f"Report may not load {url}")
         return super().fetch(url, headers)
 
+# The text fields the templates print unescaped, because they hold formatting.
+# The front desk writes some of it, and older reports hold it as it was typed,
+# so each one goes through clean_report_html first. That happens here and not in
+# the templates, so a hospital's own copy under reports/local/ is covered too.
+RICH_TEXT_FIELDS = (
+    "clinical_history_snapshot",
+    "gross_description_summary",
+    "microscopic_summary",
+    "diagnosis_summary",
+    "comment_summary",
+    "result_text",
+)
+
 # autoescape=True: all {{ var }} are HTML-escaped by default.
-# Rich-text fields (diagnosis, gross, microscopic, clinical history) that
-# intentionally contain HTML must use {{ var | safe }} in the templates.
+# Rich-text fields (RICH_TEXT_FIELDS above) that intentionally contain HTML
+# must use {{ var | safe }} in the templates.
 # Plain patient data (name, HN, gender) is automatically escaped — the main
 # security gain: injected HTML in patient records cannot affect PDF output.
 env = Environment(
@@ -120,7 +134,8 @@ def generate_pdf_blob(
             logger.warning("FONT FILES MISSING in %s: %s", font_path, missing)
 
     # 3. Render HTML จาก Template
-    html_content = template.render(**report_data)
+    rich_text = {field: clean_report_html(report_data[field]) for field in RICH_TEXT_FIELDS if field in report_data}
+    html_content = template.render(**{**report_data, **rich_text})
 
     # 4. แปลง HTML เป็น PDF ด้วย WeasyPrint
     # FontConfiguration ต้องใช้เพื่อให้ @font-face ใน HTML ถูก register กับ Pango ถูกต้อง (WeasyPrint 60+)

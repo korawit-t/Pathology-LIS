@@ -48,6 +48,7 @@ import NongyneDiagnosisToolbar from "./components/NongyneDiagnosisToolbar";
 import NongyneCompletedCaseModal from "./components/NongyneCompletedCaseModal";
 import NongyneFinalizedResultCard from "./components/NongyneFinalizedResultCard";
 import NongyneCytologyImageCaptureModal from "./components/NongyneCytologyImageCaptureModal";
+import CaseLoadFailed from "./components/CaseLoadFailed";
 import logger from "../../utils/logger";
 import { getErrorDetail } from "../../utils/errorHandler";
 import { canSignOutNongyne } from "../../constants/roles.constants";
@@ -160,6 +161,8 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
     currentUser,
     loading,
     setLoading,
+    loadFailed,
+    retryLoad,
     submitting,
     setSubmitting,
     activeReportId,
@@ -382,7 +385,10 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
       }
     } catch (err) {
       logger.error(err);
-      message.error("Failed to save the draft — sign-off cancelled.");
+      const reason = getErrorDetail(err);
+      message.error(
+        reason ? `Sign-off cancelled. ${reason}` : "Failed to save the draft — sign-off cancelled.",
+      );
       return;
     } finally {
       setSubmitting(false);
@@ -447,8 +453,9 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
         Number(caseId),
       );
       showPreviewPdf(blob);
-    } catch {
-      message.error("Failed to generate PDF preview.");
+    } catch (err) {
+      logger.error(err);
+      message.error(getErrorDetail(err) ?? "Failed to generate PDF preview.");
     } finally {
       setLoading(false);
     }
@@ -481,6 +488,8 @@ const PathologistNongyneDiagnosisPage: React.FC<Props> = ({
         <Spin size="large" tip="Loading..." />
       </div>
     );
+
+  if (loadFailed) return <CaseLoadFailed onRetry={retryLoad} onBack={onBack} />;
 
   return (
     <PageContainer withCard>

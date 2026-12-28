@@ -510,6 +510,10 @@ Case ที่สถานะ **Published** จะมีปุ่ม **PDF** ใ
 3. บันทึกเวลาเข้า-ออก Processor
 4. สถานะเปลี่ยนเป็น `processed`
 
+**ช่องสแกนบล็อก** (Tissue Processing, Embedding, H&E Staining, Block Storage): สแกนหรือพิมพ์
+เลขเคสพร้อมบล็อก เช่น `S26-00012 A1` ถ้าพิมพ์แค่ `A1` ระบบรับเฉพาะเมื่อในรายการที่รออยู่มี `A1`
+ของเคสเดียว ถ้ามีหลายเคสระบบจะเตือนและไม่เพิ่มให้
+
 ### 6.4 Specimen Storage
 
 **เมนู: Surgical → Specimen Storage**

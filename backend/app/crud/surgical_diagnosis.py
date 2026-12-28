@@ -14,6 +14,7 @@ from app.models.surgical_report import SurgicalReport, ReportSigner, ReportStatu
 from app.models.user import User
 
 from app.services.audit_service import log_gross_text_edits
+from app.utils.report_round_heading import TYPES_WITH_REASON
 from app.utils.report_text import words
 from app.utils.time import local_now
 from app.utils.consult_lock import assert_consult_not_locked
@@ -345,19 +346,77 @@ def assert_gross_unchanged(db: Session, data: BulkSaveDraft, *, signing: bool = 
             )
 
 
+def _order_being_written(db: Session, case_id: int) -> int:
+    """The round a save goes into: the draft one, or the one after the last
+    signed."""
+    max_order = (
+        db.query(func.max(SurgicalDiagnosis.diagnosis_order))
+        .filter(SurgicalDiagnosis.case_id == case_id)
+        .scalar()
+    ) or 1
+    signed = (
+        db.query(SurgicalDiagnosis.id)
+        .filter(
+            SurgicalDiagnosis.case_id == case_id,
+            SurgicalDiagnosis.diagnosis_order == max_order,
+            SurgicalDiagnosis.status == "signed",
+        )
+        .first()
+    )
+    return max_order + 1 if signed else max_order
+
+
+def _update_label(db: Session, data: BulkSaveDraft, order: int) -> dict:
+    """The kind of update round ``order`` is, and its reason, as arguments for
+    ``SurgicalDiagnosisCreate``. The first report has neither."""
+    if order == 1:
+        return {}
+    entry_type, reason = data.global_entry_type, data.global_revision_reason
+    if entry_type is None:
+        on_record = (
+            db.query(SurgicalDiagnosis.entry_type, SurgicalDiagnosis.revision_reason)
+            .filter(
+                SurgicalDiagnosis.case_id == data.case_id,
+                SurgicalDiagnosis.diagnosis_order == order,
+            )
+            .first()
+        )
+        if on_record:
+            entry_type, reason = on_record.entry_type, reason or on_record.revision_reason
+    label = {"entry_type": entry_type or "Addendum"}
+    if reason and reason.strip():
+        label["revision_reason"] = reason.strip()
+    return label
+
+
+def assert_update_reason_given(db: Session, data: BulkSaveDraft) -> None:
+    """422 when a Revised or Corrected report is signed without its reason. A
+    draft may still lack it."""
+    label = _update_label(db, data, _order_being_written(db, data.case_id))
+    if label.get("entry_type") in TYPES_WITH_REASON and "revision_reason" not in label:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Fill in the reason for this {label['entry_type']} report before signing it.",
+        )
+
+
 def _result_text(db: Session, case_id: int, order: int) -> dict:
     """What a signature on round ``order`` is given to: the words of each
-    diagnosis and microscopic description in it."""
+    diagnosis and microscopic description in it, and what its heading says."""
     rows = db.query(
         SurgicalDiagnosis.diagnosis_level,
         SurgicalDiagnosis.surgical_specimen_id,
         SurgicalDiagnosis.diagnosis,
         SurgicalDiagnosis.microscopic_description,
+        SurgicalDiagnosis.entry_type,
+        SurgicalDiagnosis.revision_reason,
     ).filter(SurgicalDiagnosis.case_id == case_id, SurgicalDiagnosis.diagnosis_order == order)
-    text = {
-        (level, specimen_id): (words(diagnosis), words(micro))
-        for level, specimen_id, diagnosis, micro in rows
-    }
+    text = {}
+    for level, specimen_id, diagnosis, micro, entry_type, reason in rows:
+        text[level, specimen_id] = (words(diagnosis), words(micro))
+        if order > 1:
+            printed = reason if entry_type in TYPES_WITH_REASON else None
+            text["heading"] = (entry_type, words(printed))
     # A row with nothing written in it says the same as no row.
     return {key: value for key, value in text.items() if any(value)}
 
@@ -440,27 +499,7 @@ def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_
         db.flush()
 
         # --- 2. Auto-detect & Increment Order Logic ---
-        max_diag = (
-            db.query(
-                func.max(SurgicalDiagnosis.diagnosis_order),
-                func.max(SurgicalDiagnosis.status),
-            )
-            .filter(SurgicalDiagnosis.case_id == data.case_id)
-            .first()
-        )
-
-        max_order = max_diag[0] or 1
-        last_signed_diag = (
-            db.query(SurgicalDiagnosis)
-            .filter(
-                SurgicalDiagnosis.case_id == data.case_id,
-                SurgicalDiagnosis.diagnosis_order == max_order,
-                SurgicalDiagnosis.status == "signed",
-            )
-            .first()
-        )
-
-        current_order = max_order + 1 if last_signed_diag else max_order
+        current_order = _order_being_written(db, data.case_id)
 
         # A report after a signed one carries only the specimens ticked "Update
         # Diagnosis"; an unticked one keeps its earlier diagnosis and gets no row
@@ -478,6 +517,7 @@ def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_
             )
 
         text_before = _result_text(db, data.case_id, current_order)
+        update_label = _update_label(db, data, current_order)
 
         # --- 3. Cleanup Drafts ของ Order นี้ (ทำเล่มใหม่ต้องล้างไส้ในเก่า) ---
         db.query(SurgicalDiagnosis).filter(
@@ -506,6 +546,7 @@ def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_
                     diagnosis=data.case_diagnosis_text or None,
                     status="draft",
                     diagnosis_order=current_order,
+                    **update_label,
                 ),
             )
             # เก็บ Micro รายชิ้น
@@ -520,6 +561,7 @@ def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_
                         or None,
                         status="draft",
                         diagnosis_order=current_order,
+                        **update_label,
                     ),
                 )
         else:
@@ -536,6 +578,7 @@ def bulk_save_draft_orchestrator(db: Session, data: BulkSaveDraft, current_user_
                         or None,
                         status="draft",
                         diagnosis_order=current_order,
+                        **update_label,
                     ),
                 )
 

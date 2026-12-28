@@ -5,6 +5,7 @@ Previously reached only transitively through routers, never unit tested."""
 
 from datetime import date, datetime
 
+import pytest
 from PIL import Image
 
 from app.crud.surgical_report_builder import (
@@ -22,9 +23,12 @@ from app.crud.surgical_diagnosis import create_diagnosis
 from app.crud.surgical_report import finalize_and_snapshot_orchestrator
 from app.schemas.surgical_diagnosis import SurgicalDiagnosisCreate
 from app.enums.surgical_diagnosis_enums import DiagnosisLevel, DiagnosisStatus
+from app.models.microscopic_image import MicroscopicImage
+from app.models.surgical_diagnosis import SurgicalDiagnosis
 from app.models.surgical_report import ReportStatus
 from app.models.surgical_specimen import SurgicalSpecimen
 from app.models.tumor_registry import TumorRegistry
+from app.utils.html_text import html_or_plain_text_to_lines
 
 from tests.factories import (
     make_signable_case,
@@ -209,6 +213,66 @@ class TestGetMicroscopicSummary:
         assert "Atypical cells present" in summary
         assert specimen.specimen_label in summary
 
+    @pytest.mark.parametrize(
+        "ending",
+        ["pT4b", "Follicular lymphoma, grade 3b", "No residual tumor", "clear of the border", "Bcl-2 >50%", "5 &lt;br"],
+    )
+    @pytest.mark.parametrize("html", ["<p>{}</p>", "{}", "<p>{}</p><p></p>", "<p>{}<br></p>", "<ul><li>{}</li></ul>"])
+    def test_keeps_the_last_letters(self, db, admin_user, html, ending):
+        # rstrip("<br/>") takes off any of the characters b, r, <, / and >.
+        registrar, _ = admin_user
+        case, specimen = make_signable_case(db, registrar_id=registrar.id)
+        create_diagnosis(db, SurgicalDiagnosisCreate(
+            case_id=case.id, surgical_specimen_id=specimen.id,
+            diagnosis_level=DiagnosisLevel.SPECIMEN, diagnosis="v1",
+            microscopic_description=html.format(ending),
+        ))
+
+        summary = _get_microscopic_summary(_get_grouped_diagnoses(db, case.id))
+
+        assert html_or_plain_text_to_lines(summary).splitlines()[-1] == html_or_plain_text_to_lines(f"<p>{ending}</p>")
+
+
+class TestTypedLessThan:
+    """Specimen names, block notes and people's names are plain text, printed
+    inside HTML."""
+
+    NAME = "Margin <superior>, breast & skin"
+    ESCAPED = "Margin &lt;superior&gt;, breast &amp; skin"
+
+    def test_specimen_name_in_every_section(self, db, admin_user):
+        make_system_setting(db, show_specimen_name=True)
+        registrar, _ = admin_user
+        case, specimen = make_signable_case(db, registrar_id=registrar.id)
+        specimen.specimen_name = self.NAME
+        specimen.gross_description = "Firm nodule, AST<ALT"
+        create_diagnosis(db, SurgicalDiagnosisCreate(
+            case_id=case.id, surgical_specimen_id=specimen.id,
+            diagnosis_level=DiagnosisLevel.SPECIMEN,
+            diagnosis="<p>CEA<normal, CA19-9 >1000</p>", microscopic_description="<p>Ki-67<low, p53>high</p>",
+        ))
+        db.commit()
+
+        data = prepare_report_data(db, case.id)
+
+        for section, text in (
+            ("diagnosis_summary", "CEA&lt;normal, CA19-9 &gt;1000"),
+            ("microscopic_summary", "Ki-67&lt;low, p53&gt;high"),
+            ("gross_description_summary", "Firm nodule, AST&lt;ALT"),
+        ):
+            assert self.ESCAPED in data[section], section
+            assert text in data[section], section
+
+    def test_gross_text_keeps_its_end(self, db, admin_user):
+        registrar, _ = admin_user
+        case, specimen = make_signable_case(db, registrar_id=registrar.id)
+        specimen.gross_description = "Mass 3x2 cm, <0.5 cm from the deep margin. Submitted in A1&A2."
+        db.commit()
+
+        summary = prepare_report_data(db, case.id)["gross_description_summary"]
+
+        assert "Mass 3x2 cm, &lt;0.5 cm from the deep margin. Submitted in A1&amp;A2." in summary
+
 
 class TestGetDiagnosisHtmlSummary:
     def test_individual_mode_shows_specimen_label(self, db, admin_user):
@@ -243,6 +307,35 @@ class TestGetDiagnosisHtmlSummary:
         result = _get_diagnosis_html_summary(db, case, groups, "individual", {"sorted_specimens": [specimen]}, True)
 
         assert "ADDENDUM REPORT" in result["diagnosis_html"]
+
+    @pytest.mark.parametrize("newest_first", ["asc", "desc"])
+    def test_not_cumulative_shows_the_newest_round(self, db, admin_user, newest_first):
+        # Went by the first of the listed rounds, so with the rounds listed
+        # oldest first an addendum printed the report before it.
+        registrar, _ = admin_user
+        case, specimen = make_signable_case(db, registrar_id=registrar.id)
+        for order, text in ((1, "BENIGN"), (2, "CARCINOMA")):
+            db.add(SurgicalDiagnosis(
+                case_id=case.id, surgical_specimen_id=specimen.id, diagnosis_level=DiagnosisLevel.SPECIMEN,
+                diagnosis=text, diagnosis_order=order, status="signed",
+                entry_type="Original" if order == 1 else "Addendum",
+            ))
+        db.add(MicroscopicImage(specimen_id=specimen.id, image_url="micro/x.jpg"))
+        db.commit()
+        groups = _get_grouped_diagnoses(db, case.id)
+
+        def summary(is_cumulative):
+            return _get_diagnosis_html_summary(
+                db, case, groups, "individual", {"sorted_specimens": [specimen]}, True,
+                cumulative_sort_direction=newest_first, is_cumulative=is_cumulative,
+            )
+
+        result = summary(False)
+        assert "CARCINOMA" in result["diagnosis_html"]
+        assert "BENIGN" not in result["diagnosis_html"]
+        assert result["latest_order"] == 2
+        assert [i["image_url"] for i in result["micro_images"]] == ["micro/x.jpg"]
+        assert {"BENIGN", "CARCINOMA"} <= set(html_or_plain_text_to_lines(summary(True)["diagnosis_html"]).splitlines())
 
     def test_strips_leading_and_trailing_empty_paragraphs(self, db, admin_user):
         # A stray leading/trailing empty <p></p> in the stored HTML (e.g. an old

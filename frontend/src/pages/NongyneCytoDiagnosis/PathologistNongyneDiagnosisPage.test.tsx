@@ -105,6 +105,8 @@ const makeHookReturn = (overrides: Record<string, unknown> = {}) => ({
   currentUser: { id: 9, roles: ["pathologist"] },
   loading: false,
   setLoading: vi.fn(),
+  loadFailed: false,
+  retryLoad: vi.fn(),
   submitting: false,
   setSubmitting: vi.fn(),
   activeReportId: null,
@@ -119,6 +121,11 @@ const makeHookReturn = (overrides: Record<string, unknown> = {}) => ({
 });
 
 const baseProps = { caseId: "400", onBack: vi.fn() };
+
+/** What the server answers when the case already has a first draft. */
+const alreadySaved = (where: string) => ({
+  response: { status: 409, data: { detail: `Saved by someone else (${where}).` } },
+});
 
 // PathologistNongyneDiagnosisPage doesn't use App.useApp(), but message/App
 // static calls elsewhere in the tree are safest under a real <App> context.
@@ -142,6 +149,26 @@ describe("PathologistNongyneDiagnosisPage", () => {
     mockUseNongyneDiagnosisData.mockReturnValue(makeHookReturn({ loading: true }));
     const { container } = renderPage();
     expect(container.querySelector(".ant-spin")).toBeInTheDocument();
+  });
+
+  it("offers nothing to save or preview when the case could not be loaded", () => {
+    const retryLoad = vi.fn();
+    const onBack = vi.fn();
+    mockUseNongyneDiagnosisData.mockReturnValue(
+      makeHookReturn({ caseData: null, loadFailed: true, retryLoad }),
+    );
+    renderPage({ onBack });
+
+    expect(screen.getByText("This case could not be loaded")).toBeInTheDocument();
+    expect(screen.queryByText("Save Draft")).not.toBeInTheDocument();
+    expect(screen.queryByText("Preview PDF")).not.toBeInTheDocument();
+    expect(screen.queryByText("Sign-off")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Enter diagnosis...")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(retryLoad).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 
   it("renders the main form once case data has loaded", () => {
@@ -271,6 +298,17 @@ describe("PathologistNongyneDiagnosisPage", () => {
 
       await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(1));
       expect(screen.queryByTestId("mock-sign-off")).not.toBeInTheDocument();
+    });
+
+    it("says why the server refused the save", async () => {
+      const saveDraft = vi.fn().mockRejectedValue(alreadySaved("sign-off"));
+      renderWithFilledForm(withDiagnosis({ saveDraft }));
+
+      fireEvent.click(screen.getByRole("button", { name: /Sign-off/i }));
+
+      expect(
+        await screen.findByText("Sign-off cancelled. Saved by someone else (sign-off)."),
+      ).toBeInTheDocument();
     });
 
     it("blocks sign-off (and the save) when a required field is empty", async () => {
@@ -452,6 +490,18 @@ describe("PathologistNongyneDiagnosisPage", () => {
       });
       expect(saveDraft.mock.calls[0][1]).toMatchObject({ isAddendumMode: true });
     });
+  });
+
+  it("says why Preview PDF could not save, and shows no preview", async () => {
+    mockUseNongyneDiagnosisData.mockReturnValue(
+      makeHookReturn({ saveDraft: vi.fn().mockRejectedValue(alreadySaved("preview")) }),
+    );
+    renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: /Preview PDF/i }));
+
+    expect(await screen.findByText("Saved by someone else (preview).")).toBeInTheDocument();
+    expect(NongyneDiagnosisService.previewReportPdf).not.toHaveBeenCalled();
   });
 
   it("revokes the previous preview PDF when Preview PDF is clicked twice without closing the modal", async () => {

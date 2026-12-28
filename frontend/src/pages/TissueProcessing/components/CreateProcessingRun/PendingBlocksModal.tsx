@@ -3,7 +3,7 @@ import { Modal, Table, Tag, Space, Alert, Typography, Tooltip } from "antd";
 import { ExperimentOutlined, CheckCircleOutlined } from "@ant-design/icons";
 import { ScannedBlock } from "../../../../types/tissueProcessing";
 import { PendingDataNode } from "../../../../types/tissueProcessing";
-import dayjs from "dayjs";
+import { isDecalPending, toScannedBlock } from "./pendingBlocks";
 
 const { Text } = Typography;
 
@@ -39,13 +39,7 @@ const PendingBlocksModal: React.FC<PendingBlocksModalProps> = ({
     dataSource.forEach((caseGroup) => {
       caseGroup.children?.forEach((block) => {
         if (selectedRowKeys.includes(block.key)) {
-          newlySelected.push({
-            id: block.id,
-            // Use full_code prepared by the backend so it displays as S26-xxx A1
-            code: block.full_code || block.code,
-            is_decal: block.is_decal,
-            scannedAt: dayjs().format("HH:mm:ss"),
-          });
+          newlySelected.push(toScannedBlock(caseGroup.code, block));
         }
       });
     });
@@ -171,10 +165,8 @@ const PendingBlocksModal: React.FC<PendingBlocksModalProps> = ({
 
             // 2. Block rows: disabled when it requires decal AND has no end date (decal_end_at)
             // so once decal_end_at is set, the condition is false and it's enabled
-            const isDecalNotReady = record.is_decal && !record.decal_end_at;
-
             return {
-              disabled: isDecalNotReady,
+              disabled: isDecalPending(record),
               name: record.code,
             };
           },

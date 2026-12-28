@@ -32,6 +32,7 @@ import {
   ScannedStorageBlock,
   BlockStorageRunResponse,
 } from "../../../../types/blockStorage";
+import { ambiguousBlockMessage, findScannedBlock } from "../../../../utils/blockScan";
 
 const { Text, Title } = Typography;
 
@@ -75,44 +76,41 @@ const CreateBlockStorageBatch: React.FC<CreateBlockStorageBatchProps> = ({
 
   const handleScan = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!barcodeInput) return;
+    const result = findScannedBlock(
+      pendingData.flatMap((specimen) =>
+        (specimen.children ?? []).map((block) => ({
+          accessionNo: specimen.code,
+          blockCode: block.code,
+          item: { id: block.id, code: block.code, accession_no: specimen.code },
+        })),
+      ),
+      barcodeInput,
+    );
+    if (!result) return;
+    setBarcodeInput("");
 
-    let foundNode: PendingStorageBlockNode | null = null;
-    let parentAcc = "";
-
-    pendingData.forEach((specimen) => {
-      const block = specimen.children?.find((b) =>
-        b.code.includes(barcodeInput),
-      );
-      if (block) {
-        foundNode = block;
-        parentAcc = specimen.code;
-      }
-    });
-
-    if (!foundNode) {
+    if (result.status === "ambiguous") {
+      message.warning(ambiguousBlockMessage(barcodeInput, result.caseCount));
+      return;
+    }
+    if (result.status === "not_found") {
       message.error("Block not found in pending storage queue");
-      setBarcodeInput("");
       return;
     }
 
-    const isExist = scannedBlocks.find((b) => b.id === foundNode!.id);
-    if (isExist) {
+    const { item } = result;
+    if (scannedBlocks.find((b) => b.id === item.id)) {
       message.warning("This block is already in the scan list");
-      setBarcodeInput("");
       return;
     }
 
     const newEntry: ScannedStorageBlock = {
-      id: foundNode.id,
-      code: foundNode.code,
-      accession_no: parentAcc,
+      ...item,
       scannedAt: dayjs().format("HH:mm:ss"),
       storage_location: batchLocation || undefined,
     };
 
     setScannedBlocks((prev) => [newEntry, ...prev]);
-    setBarcodeInput("");
   };
 
   const handleModalOk = () => {

@@ -67,6 +67,13 @@ export function useNongyneDiagnosisData(
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [activeReportId, setActiveReportId] = useState<number | null>(null);
+  // Until the case and its diagnosis have both been read, the form is empty:
+  // saving it would blank the case and start a second diagnosis. The page shows
+  // no form before that.
+  const [caseRead, setCaseRead] = useState(false);
+  const [diagnosisRead, setDiagnosisRead] = useState(false);
+  const [readFailed, setReadFailed] = useState(false);
+  const loadFailed = readFailed && !(caseRead && diagnosisRead);
 
   const fetchImages = useCallback(() => {
     if (!caseId) return;
@@ -124,7 +131,9 @@ export function useNongyneDiagnosisData(
           setOpenAddendum(null);
           setDiagnosis(null);
         }
+        setDiagnosisRead(true);
       } catch {
+        setReadFailed(true);
         message.error("Failed to load diagnosis data.");
       } finally {
         setLoading(false);
@@ -138,7 +147,7 @@ export function useNongyneDiagnosisData(
   // stays unfiltered here (fetches every user), not narrowed to
   // pathologist/cytotechnologist roles the way Gyne's hook does — no
   // motivation to change that behavior as part of this extraction.
-  useEffect(() => {
+  const loadCase = useCallback(() => {
     if (!caseId) return;
     Promise.all([
       NongyneCytologyCaseService.getById(Number(caseId)),
@@ -157,9 +166,17 @@ export function useNongyneDiagnosisData(
           has_malignancy: caseRes.has_malignancy ?? false,
           has_critical: caseRes.has_critical ?? false,
         });
+        setCaseRead(true);
       })
-      .catch((e) => logger.error(e));
+      .catch((e) => {
+        logger.error(e);
+        setReadFailed(true);
+      });
   }, [caseId, form]);
+
+  useEffect(() => {
+    loadCase();
+  }, [loadCase]);
 
   useEffect(() => {
     fetchImages();
@@ -168,6 +185,13 @@ export function useNongyneDiagnosisData(
   useEffect(() => {
     fetchDiagnosis();
   }, [fetchDiagnosis]);
+
+  /** Reads again whatever could not be read when the page opened. */
+  const retryLoad = useCallback(() => {
+    setReadFailed(false);
+    if (!caseRead) loadCase();
+    if (!diagnosisRead) fetchDiagnosis();
+  }, [caseRead, diagnosisRead, loadCase, fetchDiagnosis]);
 
   // Fixed: dependency array now includes caseData?.status (matching Gyne's
   // already-correct equivalent) — was [caseId] only, so activeReportId
@@ -207,9 +231,9 @@ export function useNongyneDiagnosisData(
   }, [caseData]);
 
   // Shared persistence primitive for the page's Save Draft and Preview PDF
-  // actions: splits case-level fields from diagnosis-level fields, updates
-  // the case, then creates or updates the diagnosis (with the addendum
-  // diagnosis_order/entry_type branch). No try/catch/message here — each
+  // actions: splits case-level fields from diagnosis-level fields, creates
+  // or updates the diagnosis (with the addendum diagnosis_order/entry_type
+  // branch), then updates the case. No try/catch/message here — each
   // caller keeps its own, so its existing success/error UX is unaffected.
   const saveDraft = useCallback(
     async (
@@ -227,28 +251,9 @@ export function useNongyneDiagnosisData(
         ...diagnosisValues
       } = values;
 
-      await NongyneCytologyCaseService.update(Number(caseId), {
-        clinical_history: clinical_history ?? null,
-        specimen_type,
-        collection_site: collection_site ?? null,
-        received_volume_ml: received_volume_ml ?? null,
-        has_malignancy: has_malignancy ?? false,
-        has_critical: has_critical ?? false,
-      });
-      setCaseData((prev) =>
-        prev
-          ? {
-              ...prev,
-              clinical_history,
-              specimen_type,
-              collection_site,
-              received_volume_ml,
-              has_malignancy,
-              has_critical,
-            }
-          : prev,
-      );
-
+      // The diagnosis goes first. If the server refuses it (someone else saved
+      // this case after the page was opened), the case keeps their fields too.
+      //
       // An addendum is one new entry, not one per save: the first save (Save
       // Draft, Preview PDF or Sign-off, whichever comes first) creates it and
       // the later ones write to that draft. Only a signed entry is never
@@ -287,6 +292,28 @@ export function useNongyneDiagnosisData(
         });
         if (created) setDiagnosis(created);
       }
+
+      await NongyneCytologyCaseService.update(Number(caseId), {
+        clinical_history: clinical_history ?? null,
+        specimen_type,
+        collection_site: collection_site ?? null,
+        received_volume_ml: received_volume_ml ?? null,
+        has_malignancy: has_malignancy ?? false,
+        has_critical: has_critical ?? false,
+      });
+      setCaseData((prev) =>
+        prev
+          ? {
+              ...prev,
+              clinical_history,
+              specimen_type,
+              collection_site,
+              received_volume_ml,
+              has_malignancy,
+              has_critical,
+            }
+          : prev,
+      );
       return { isCreate };
     },
     [allUsers, caseId, diagnosis, form],
@@ -393,8 +420,10 @@ export function useNongyneDiagnosisData(
     setDescMap,
     allUsers,
     currentUser,
-    loading,
+    loading: loading || (!!caseId && !loadFailed && !(caseRead && diagnosisRead)),
     setLoading,
+    loadFailed,
+    retryLoad,
     submitting,
     setSubmitting,
     activeReportId,

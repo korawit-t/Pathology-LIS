@@ -1,21 +1,68 @@
 import DOMPurify from "dompurify";
 
+// Report text is HTML from the editors or plain text from a form, with nothing
+// on record to say which. A browser reads the "<normal, CA19-9 >" in
+// "CEA<normal, CA19-9 >1000 U/mL" as a tag and drops the words in it, so a "<"
+// counts as a tag only when it starts one the editors write (or an imported
+// report may hold). Any other is a character someone typed.
+// backend/app/utils/html_text.py draws the same line for the PDF.
+const TAG_NAMES =
+  "blockquote|colgroup|caption|center|strike|strong|table|tbody|tfoot|thead|small|" +
+  "code|font|span|big|col|del|div|img|pre|sub|sup|br|em|h[1-6]|hr|li|ol|td|th|tr|tt|ul|o:p|a|b|i|p|s|u";
+const ATTRIBUTE =
+  `\\s+(?:[a-z_:][-\\w:.]*\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s"'=<>\`]+)` +
+  `|(?:nowrap|noshade|compact|reversed)(?=[\\s/>]))`;
+const TAG = `<\\/?(?:${TAG_NAMES})(?:${ATTRIBUTE})*\\s*\\/?>`;
+const HAS_TAG = new RegExp(TAG, "i");
+const TYPED_LT = new RegExp(`(?!${TAG})<`, "gi");
+// Never shown by a browser, so not text either.
+const HIDDEN = new RegExp(
+  `<!--[\\s\\S]*?--!?>|<(style|script)(?:${ATTRIBUTE})*\\s*>[\\s\\S]*?<\\/\\1\\s*>`,
+  "gi",
+);
+
+/** Whether the text holds a tag, rather than a "<" someone typed. */
+export function hasMarkup(text: string | null | undefined): boolean {
+  return !!text && text.includes("<") && (HAS_TAG.test(text) || text.search(HIDDEN) >= 0);
+}
+
+/** The text as HTML a browser reads the way it was typed. */
+export function escapeTypedLt(text: string): string {
+  return text.includes("<") ? text.replace(HIDDEN, "").replace(TYPED_LT, "&lt;") : text;
+}
+
 // Parser-based tag stripping for plain-text contexts (CSV export cells,
 // etc.) — unlike a `.replace(/<[^>]+>/g, "")` regex, DOMPurify parses the
 // markup properly so malformed/nested tags can't leave residual `<script`
 // fragments behind (CodeQL: incomplete multi-character sanitization).
 export function stripHtmlToText(html: string | null | undefined): string {
-  return DOMPurify.sanitize(html || "", { ALLOWED_TAGS: [], ALLOWED_ATTR: [] });
+  return DOMPurify.sanitize(escapeTypedLt(html || ""), { ALLOWED_TAGS: [], ALLOWED_ATTR: [] });
 }
 
+// How text looks, never where it sits: with "position: fixed" a value typed at
+// the front desk could draw over the page of whoever opens the case.
+const TEXT_STYLE =
+  /^(?:(?:background-)?color|font-(?:size|style|weight)|line-height|text-(?:align|decoration)|vertical-align|white-space|border-collapse|display|(?:margin|padding|border)(?:-(?:top|right|bottom|left))?)$/;
+
+DOMPurify.addHook("uponSanitizeAttribute", (_node, attribute) => {
+  if (attribute.attrName !== "style") return;
+  attribute.attrValue = attribute.attrValue
+    .split(";")
+    .filter((declaration) => {
+      const [property, value = ""] = declaration.split(":");
+      return TEXT_STYLE.test(property.trim().toLowerCase()) && !/(?:^|\s)-/.test(value.trim());
+    })
+    .join(";");
+});
+
 export function sanitizeHtml(html: string | null | undefined): string {
-  return DOMPurify.sanitize(html || "", {
+  return DOMPurify.sanitize(escapeTypedLt(html || ""), {
     ALLOWED_TAGS: [
       "p", "br", "b", "strong", "i", "em", "u", "s", "del",
       "ul", "ol", "li", "span", "div", "h1", "h2", "h3", "h4", "h5", "h6",
       "table", "thead", "tbody", "tr", "th", "td", "blockquote", "pre", "code",
     ],
-    ALLOWED_ATTR: ["style", "class"],
+    ALLOWED_ATTR: ["style"],
     FORBID_TAGS: ["script", "iframe", "object", "embed", "form", "input"],
     FORBID_ATTR: ["onerror", "onload", "onclick", "onmouseover", "href", "src"],
   });
@@ -37,7 +84,7 @@ export function sanitizeHtml(html: string | null | undefined): string {
 //     literal JSX text, not via dangerouslySetInnerHTML.
 export function htmlToPlainText(html: string | null | undefined): string {
   if (!html) return "";
-  if (!html.includes("<")) return html.trim(); // already-plain text: nothing to do
+  if (!hasMarkup(html)) return html.trim(); // already-plain text: nothing to do
 
   const withBreaks = html
     .replace(/<\/(p|div|li|h[1-6])>/gi, "\n")

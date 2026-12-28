@@ -1,6 +1,5 @@
 import json
 import os
-import re
 import uuid
 from datetime import datetime
 
@@ -18,6 +17,7 @@ from app.schemas.molecular_case import MolecularCaseCreate, MolecularCaseUpdate
 from app.core.config import BACKEND_DIR
 from app.utils import storage_paths
 from app.utils.file_handler import validate_and_sanitize
+from app.utils.html_text import is_blank_html
 from app.utils.release_guard import assert_not_cancelled
 from app.utils.storage_paths import file_uri, find_for_report, resolve_stored_file
 from app.utils.time import local_now
@@ -101,20 +101,6 @@ def _apply_assignee_filter(query, assist_pathologist_id: int | None, include_una
             )
         )
     return query.filter(MolecularCase.assist_pathologist_id == assist_pathologist_id)
-
-
-def _is_blank_rich_text(html: str | None) -> bool:
-    """result_text is now rich HTML from the same TipTap editor Surgical's
-    diagnosis fields use (see SimpleTiptapEditor.tsx) — an "empty" editor
-    still emits "<p></p>", which is truthy as a plain string. Mirrors the
-    frontend's stripHtmlToText()-then-trim() emptiness check (used for
-    GrossEditView's own rich-text field) so a stray empty paragraph can't
-    pass finalize validation as if it were a real result."""
-    if not html:
-        return True
-    text = re.sub(r"<[^>]*>", "", html)
-    text = text.replace("&nbsp;", "").strip()
-    return not text
 
 
 def _darken_hex(hex_color: str, factor: float = 0.65) -> str:
@@ -620,7 +606,7 @@ def finalize_molecular_case(db: Session, case_id: int, reported_by_id: int, resu
     _assert_still_open(case)
     if result_text is not None:
         case.result_text = result_text
-    if _is_blank_rich_text(case.result_text) and not case.outlab_pdf_path:
+    if is_blank_html(case.result_text) and not case.outlab_pdf_path:
         raise ValueError("A result summary or an out-lab PDF is required before finalizing.")
     case.status = "reported"
     case.reported_by_id = reported_by_id

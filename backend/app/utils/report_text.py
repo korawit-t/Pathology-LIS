@@ -5,19 +5,17 @@ differ in their HTML alone.
 """
 
 import html
-import re
 from typing import Any
 
-# A tag starts with a letter or a slash. "<5 mm and >3 mm" is text, and
-# treating it as a tag would hide a change to the measurement.
-_TAG = re.compile(r"</?[A-Za-z][^>]*>|<!--.*?-->", re.DOTALL)
+from app.utils.html_text import strip_tags
 
 
 def words(value: Any) -> Any:
     """``value`` without markup or spacing. Anything but text is itself, and
-    None counts as empty."""
+    None counts as empty. "<5 mm and >3 mm" and "<inferior margin>" are text:
+    taking them for a tag would hide a change to them."""
     if isinstance(value, str):
-        return " ".join(html.unescape(_TAG.sub(" ", value)).split())
+        return " ".join(html.unescape(strip_tags(value, " ")).split())
     return "" if value is None else value
 
 

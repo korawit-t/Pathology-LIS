@@ -1,6 +1,6 @@
 # app/schemas/surgical_bulk.py
 from pydantic import BaseModel
-from typing import List, Optional, Dict
+from typing import List, Literal, Optional, Dict
 from datetime import datetime
 
 
@@ -44,6 +44,12 @@ class BulkSaveDraft(BaseModel):
     # --- ส่วนที่ 3: ข้อมูลที่จะไป SurgicalDiagnosis ---
     case_diagnosis_text: Optional[str] = None  # สำหรับ CASE level
     diagnoses: Dict[int, DiagnosisEntry]  # สำหรับ SPECIMEN level
+
+    # What kind of update a report after a signed one is, and why. Both are
+    # printed in its heading. Ignored for the first report; a type of None (an
+    # older page) leaves what the draft has.
+    global_entry_type: Optional[Literal["Addendum", "Corrected", "Revised"]] = None
+    global_revision_reason: Optional[str] = None
 
     pathologists: List[dict]
     signed_by_id: Optional[int] = None

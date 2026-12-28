@@ -14,6 +14,12 @@ describe("richTextToEditable", () => {
     );
   });
 
+  it("keeps words typed between < and >", () => {
+    const typed = "Mass <Rt breast> 3 cm, CEA<normal, CA19-9 >1000";
+    expect(richTextToEditable(typed)).toBe(typed);
+    expect(editableToRichText(`${typed}, new`, typed)).toBe(`${typed}, new`);
+  });
+
   it("keeps null/undefined as-is", () => {
     expect(richTextToEditable(null)).toBeNull();
     expect(richTextToEditable(undefined)).toBeUndefined();

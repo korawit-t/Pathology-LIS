@@ -8,7 +8,6 @@ only thing computed automatically is whether the wording changed at all.
 """
 
 import logging
-import re
 from datetime import datetime, time
 
 from sqlalchemy import or_
@@ -20,6 +19,7 @@ from app.models.gyne_diagnosis import GyneDiagnosis
 from app.models.nongyne_cyto_case import NongyneCytologyCase
 from app.models.nongyne_diagnosis import NongyneDiagnosis
 from app.models.user import User
+from app.utils.html_text import html_to_one_line
 from app.utils.time import local_now
 
 logger = logging.getLogger(__name__)
@@ -32,19 +32,9 @@ UNCOUNTABLE_STATUSES = ("awaiting_signout", "no_screening_data")
 RESULTS = ("concordant", "minor_discrepancy", "major_discrepancy", "not_applicable")
 
 
-def _strip_html(html: str | None) -> str:
-    """Rich-text HTML → plain text. Mirrors `_is_blank_richtext` in crud/nongyne_cyto_report.py."""
-    if not html:
-        return ""
-    text = re.sub(r"<br\s*/?>", " ", html)
-    text = re.sub(r"</(p|div|li|h[1-6])>", " ", text)
-    text = re.sub(r"<[^>]*>", "", text)
-    return re.sub(r"\s+", " ", text.replace("&nbsp;", " ")).strip()
-
-
 def _normalize(html: str | None) -> str:
     """Comparison key for the auto hint — case- and whitespace-insensitive plain text."""
-    return _strip_html(html).lower()
+    return html_to_one_line(html).lower()
 
 
 def _nongyne_text(diagnosis: NongyneDiagnosis | None) -> str | None:
@@ -157,7 +147,7 @@ def capture_screening(db: Session, *, case_type: str, case, cytotech_id: int | N
     row.accession_no = case.accession_no
     row.cytotechnologist_id = cytotech_id or case.cytotechnologist_id
     row.screening_diagnosis = text
-    row.screening_summary = _strip_html(text)
+    row.screening_summary = html_to_one_line(text)
     row.screening_flags = _flags(case_type, case, diagnosis)
     row.screened_at = local_now()
     if row.signed_out_at is None:
@@ -207,7 +197,7 @@ def capture_final(
     row.accession_no = case.accession_no
     row.pathologist_id = pathologist_id or case.pathologist_id
     row.final_diagnosis = text
-    row.final_summary = _strip_html(text)
+    row.final_summary = html_to_one_line(text)
     row.final_flags = _flags(case_type, case, diagnosis)
     row.signed_out_at = local_now()
 

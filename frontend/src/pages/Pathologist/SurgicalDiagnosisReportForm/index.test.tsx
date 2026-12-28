@@ -86,7 +86,10 @@ vi.mock("./components/SurgicalReportToolbar", () => ({
 }));
 vi.mock("./components/ReportHistorySection", () => ({ default: trivialMock("mock-report-history") }));
 vi.mock("./components/PathologistDiagnosisManager", () => ({ default: trivialMock("mock-pathologist-manager") }));
-vi.mock("./components/ReportMasterControl", () => ({ default: trivialMock("mock-report-master-control") }));
+vi.mock("./components/ReportMasterControl", () => ({
+  default: ({ panelOpen }: { panelOpen: boolean }) =>
+    panelOpen ? <div data-testid="mock-update-type-panel" /> : null,
+}));
 // Gated on `open` (unlike the trivial mocks) so a test can tell whether the
 // sign-off page actually opened.
 vi.mock("./components/FinalizeReportPage", () => ({
@@ -317,6 +320,36 @@ describe("SurgicalDiagnosisReportForm/index", () => {
     fireEvent.click(screen.getByText("toolbar-sign-off"));
 
     expect(await findConfirm("Diagnosis is incomplete")).toBeInTheDocument();
+  });
+
+  describe("a report after a signed one", () => {
+    const signOffWith = async (values: Record<string, unknown>) => {
+      mockUseSurgicalReport.mockReturnValue(makeHookReturn({ hasOriginalSigned: true }));
+      render(<SurgicalReportForm {...baseProps} />);
+      const form = mockUseSurgicalReport.mock.calls[0][2];
+      act(() => form.setFieldsValue({ diagnoses: { 1: { diagnosis: "<p>x</p>" } }, ...values }));
+      await act(async () => {
+        fireEvent.click(screen.getByText("toolbar-sign-off"));
+      });
+    };
+
+    it.each(["Revised", "Corrected"])("asks for the reason of a %s one", async (type) => {
+      Element.prototype.scrollIntoView = vi.fn(); // not in jsdom
+      await signOffWith({ global_entry_type: type, global_revision_reason: "  " });
+
+      expect(await screen.findByTestId("mock-update-type-panel")).toBeInTheDocument();
+      expect(screen.queryByTestId("mock-finalize-report")).not.toBeInTheDocument();
+    });
+
+    it.each([
+      { global_entry_type: "Revised", global_revision_reason: "Slides were re-read" },
+      { global_entry_type: "Addendum", global_revision_reason: "" },
+    ])("goes on to sign-off with $global_entry_type and its reason", async (values) => {
+      await signOffWith(values);
+
+      expect(await screen.findByTestId("mock-finalize-report")).toBeInTheDocument();
+      expect(screen.queryByTestId("mock-update-type-panel")).not.toBeInTheDocument();
+    });
   });
 
   it("stops before sign-off when the save is refused", async () => {

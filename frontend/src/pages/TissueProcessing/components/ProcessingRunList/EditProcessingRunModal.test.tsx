@@ -25,23 +25,58 @@ const run = (status: string) =>
     program_name: "P1",
     start_at: "2026-12-20T09:00:00",
     remark: "",
-    items: [{ id: 1, block_id: 11, created_at: "2026-12-20T09:00:00", block: { block_code: "A1" } }],
+    items: [
+      {
+        id: 1,
+        block_id: 11,
+        created_at: "2026-12-20T09:00:00",
+        block: { block_code: "A1", accession_no: "S26-00001" },
+      },
+    ],
   }) as any;
 
-const save = async (status: string) => {
+const pending = [
+  {
+    key: "case-2",
+    code: "S26-00002",
+    isCase: true,
+    children: [
+      { key: 21, id: 21, code: "A1", full_code: "S26-00002 A1", isCase: false },
+      { key: 22, id: 22, code: "B1", full_code: "S26-00002 B1", isCase: false },
+    ],
+  },
+] as any;
+
+const open = async (status: string) => {
   render(
     <AntdApp>
       <EditProcessingRunModal open run={run(status)} onClose={vi.fn()} onSuccess={vi.fn()} />
     </AntdApp>,
   );
-  expect(await screen.findByText("A1")).toBeInTheDocument();
+  expect(await screen.findByText("S26-00001 A1")).toBeInTheDocument();
+};
+
+const savedPayload = async () => {
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(TissueProcessingService.updateRun).toHaveBeenCalled());
   return vi.mocked(TissueProcessingService.updateRun).mock.calls[0][1];
 };
 
+const save = async (status: string) => {
+  await open(status);
+  return savedPayload();
+};
+
+const scan = (code: string) => {
+  fireEvent.change(screen.getByPlaceholderText("Scan barcode"), { target: { value: code } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+};
+
 describe("EditProcessingRunModal", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(TissueProcessingService.getPendingBlocks).mockResolvedValue(pending);
+  });
 
   it("leaves the block list out for a completed run", async () => {
     const payload = await save("completed");
@@ -58,5 +93,23 @@ describe("EditProcessingRunModal", () => {
     expect(payload.block_ids).toEqual([11]);
     expect(screen.getByPlaceholderText("Scan barcode")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "delete" })).toBeInTheDocument();
+  });
+
+  it("scans the block of the case it names, without opening Browse first", async () => {
+    await open("processing");
+    await waitFor(() => expect(TissueProcessingService.getPendingBlocks).toHaveBeenCalled());
+    scan("S26-00002 A1");
+
+    expect(await screen.findByText("S26-00002 A1")).toBeInTheDocument();
+    expect((await savedPayload()).block_ids).toEqual([21, 11]);
+  });
+
+  it("doesn't take a bare A1 for the next case when the run has an A1 already", async () => {
+    await open("processing");
+    await waitFor(() => expect(TissueProcessingService.getPendingBlocks).toHaveBeenCalled());
+    scan("A1");
+
+    expect(await screen.findByText(/"A1" is in 2 cases/)).toBeInTheDocument();
+    expect(screen.queryByText("S26-00002 A1")).not.toBeInTheDocument();
   });
 });
