@@ -12,7 +12,7 @@ from app.models.tumor_registry import TumorRegistry
 from app.models.surgical_case import SurgicalCase
 from app.models.surgical_diagnosis import SurgicalDiagnosis, DiagnosisLevel
 from app.models.surgical_specimen import SurgicalSpecimen
-from app.core.roles import CAN_WRITE_REPORT, CAN_READ_REPORT, CAN_READ_UNRELEASED_WORK
+from app.core.roles import CAN_WRITE_REPORT, CAN_READ_REPORT, CAN_READ_UNRELEASED_REPORT
 from app.core.prompts import get_icd_o_prompt
 from app.crud import tumor_registry as crud
 from app.crud import llm_profile as crud_llm
@@ -142,7 +142,7 @@ def get_summary(
     }
 
 
-@router.get("/{case_id}/suggest-preview", dependencies=[Depends(CAN_READ_REPORT), Depends(CAN_READ_UNRELEASED_WORK)])
+@router.get("/{case_id}/suggest-preview", dependencies=[Depends(CAN_READ_REPORT), Depends(CAN_READ_UNRELEASED_REPORT)])
 def get_suggest_preview(case_id: int, db: Session = Depends(get_db)):
     _require_enabled(db)
     settings = get_settings(db)
@@ -165,7 +165,7 @@ def get_suggest_preview(case_id: int, db: Session = Depends(get_db)):
     }
 
 
-@router.post("/{case_id}/suggest", dependencies=[Depends(CAN_READ_REPORT), Depends(CAN_READ_UNRELEASED_WORK)])
+@router.post("/{case_id}/suggest", dependencies=[Depends(CAN_READ_REPORT), Depends(CAN_READ_UNRELEASED_REPORT)])
 async def suggest_icd_o(case_id: int, db: Session = Depends(get_db)):
     _require_enabled(db)
     settings = get_settings(db)
@@ -195,7 +195,7 @@ async def suggest_icd_o(case_id: int, db: Session = Depends(get_db)):
     }
 
 
-@router.get("/{case_id}", response_model=TumorRegistryResponse, dependencies=[Depends(CAN_READ_REPORT), Depends(CAN_READ_UNRELEASED_WORK)])
+@router.get("/{case_id}", response_model=TumorRegistryResponse, dependencies=[Depends(CAN_READ_REPORT), Depends(CAN_READ_UNRELEASED_REPORT)])
 def get_tumor_registry(case_id: int, db: Session = Depends(get_db)):
     _require_enabled(db)
     record = crud.get_by_case_id(db, case_id)

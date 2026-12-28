@@ -10,7 +10,7 @@ from app.schemas import nongyne_diagnosis as schemas
 from app.dependencies.auth import get_current_user, assert_hospital_scoped_access
 from app.models.user import User
 from app.crud.system_setting import get_settings as get_system_settings
-from app.core.roles import CAN_READ_NONGYNE_CYTO_REPORT, CAN_READ_UNRELEASED_WORK, CAN_WRITE_NONGYNE_CYTO_REPORT, CAN_MANAGE_SETTINGS
+from app.core.roles import CAN_READ_NONGYNE_CYTO_REPORT, CAN_READ_UNRELEASED_NONGYNE_CYTO, CAN_WRITE_NONGYNE_CYTO_REPORT, CAN_MANAGE_SETTINGS
 from app.models.nongyne_cyto_case import NongyneCytologyCase
 
 router = APIRouter(
@@ -22,7 +22,7 @@ router = APIRouter(
 @router.get(
     "/case/{case_id}",
     response_model=List[schemas.NongyneDiagnosisResponse],
-    dependencies=[Depends(CAN_READ_NONGYNE_CYTO_REPORT), Depends(CAN_READ_UNRELEASED_WORK)],
+    dependencies=[Depends(CAN_READ_NONGYNE_CYTO_REPORT), Depends(CAN_READ_UNRELEASED_NONGYNE_CYTO)],
 )
 def read_diagnoses_by_case(
     case_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
@@ -106,7 +106,7 @@ def delete_nongyne_diagnosis(
         raise HTTPException(status_code=404, detail="Diagnosis not found")
     return None
 
-@router.get("/case/{case_id}/preview-pdf", dependencies=[Depends(CAN_READ_NONGYNE_CYTO_REPORT), Depends(CAN_READ_UNRELEASED_WORK)])
+@router.get("/case/{case_id}/preview-pdf", dependencies=[Depends(CAN_READ_NONGYNE_CYTO_REPORT), Depends(CAN_READ_UNRELEASED_NONGYNE_CYTO)])
 def preview_report_pdf(
     case_id: int,
     db: Session = Depends(get_db),
@@ -140,7 +140,7 @@ def preview_report_pdf(
         headers={"Content-Disposition": "inline; filename=nongyne_preview.pdf"},
     )
 
-@router.get("/{diag_id}/pdf", dependencies=[Depends(CAN_READ_NONGYNE_CYTO_REPORT), Depends(CAN_READ_UNRELEASED_WORK)])
+@router.get("/{diag_id}/pdf", dependencies=[Depends(CAN_READ_NONGYNE_CYTO_REPORT), Depends(CAN_READ_UNRELEASED_NONGYNE_CYTO)])
 def get_historical_report_pdf(diag_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """
     Generate a PDF of one diagnosis entry. Always marked PREVIEW: this is the

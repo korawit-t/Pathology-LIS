@@ -11,7 +11,7 @@ from typing import Any
 
 from pydantic import BaseModel, TypeAdapter
 
-from app.dependencies.auth import sees_only_released_results
+from app.dependencies.auth import RoleChecker, sees_only_released_results
 from app.schemas.surgical_case import SurgicalCaseResponse
 
 # Written between pathologists while a report is being signed: why a co-signer
@@ -35,11 +35,11 @@ def _trim(value: Any) -> None:
             _trim(getattr(value, name))
 
 
-def released_view(current_user, data: Any, response_type: Any) -> Any:
+def released_view(current_user, data: Any, response_type: Any, read_role: RoleChecker | None = None) -> Any:
     """`data` as `response_type` (the route's response_model), trimmed for an
     account that sees only released results. Returned unchanged for anyone
-    else."""
-    if not sees_only_released_results(current_user):
+    else. `read_role` is the route's role gate, if it has one."""
+    if not sees_only_released_results(current_user, read_role):
         return data
     if isinstance(response_type, type) and issubclass(response_type, BaseModel):
         out = response_type.model_validate(data, from_attributes=True)

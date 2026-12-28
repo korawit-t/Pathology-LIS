@@ -57,7 +57,7 @@ const DIAGNOSIS_SEARCH_ROLES = [
 
 // Mirrors CAN_READ_UNRELEASED_WORK (CLINICIAN_FACING_ROLES) in the backend:
 // the correlation records are pathologists' QA work from before sign-out, so
-// any account holding one of these roles is refused them.
+// an account with none but these roles is refused them.
 const RELEASED_ONLY_ROLES = ["register", "clinician", "hospital"] as const;
 
 // Mirrors CAN_READ_CYTO_PATH_QC in backend app/core/roles.py.
@@ -73,7 +73,9 @@ const ReportAnalyticsHub: React.FC = () => {
   const [settings, setSettings] = useState<SystemSetting | null>(null);
   const { user } = useAuth();
   const canSearchDiagnoses = hasAnyRole(user, [...DIAGNOSIS_SEARCH_ROLES]);
-  const canReadCorrelations = !hasAnyRole(user, [...RELEASED_ONLY_ROLES]);
+  const canReadCorrelations = (user?.roles ?? []).some(
+    (role) => !(RELEASED_ONLY_ROLES as readonly string[]).includes(role),
+  );
   const canReadCytoPathQc = hasAnyRole(user, [...CYTO_PATH_QC_ROLES]);
 
   useEffect(() => {

@@ -111,7 +111,7 @@ def read_patient_case_history(
         .all()
     )
 
-    return released_view(current_user, history, List[SurgicalCaseResponse])
+    return released_view(current_user, history, List[SurgicalCaseResponse], CAN_ACCESS_PATIENT)
 
 
 @router.get("/{patient_id}/gyne-cyto-history")
@@ -177,7 +177,7 @@ def read_patient_gyne_cyto_history(
     def as_category(obj):
         return {"code": obj.code, "text": obj.text} if obj else None
 
-    if sees_only_released_results(current_user):
+    if sees_only_released_results(current_user, CAN_ACCESS_PATIENT):
         # A cancelled case keeps its published report; its result is not valid.
         cancelled = {c.id for c in cases if c.is_cancelled}
         reports = [r for r in reports if r.case_id not in cancelled]
@@ -274,7 +274,7 @@ def read_patient_nongyne_cyto_history(
         .join(subq, and_(NongyneCytoReport.case_id == subq.c.case_id, NongyneCytoReport.id == subq.c.max_id))
         .all()
     )
-    if sees_only_released_results(current_user):
+    if sees_only_released_results(current_user, CAN_ACCESS_PATIENT):
         # A cancelled case keeps its published report; its result is not valid.
         cancelled = {c.id for c in cases if c.is_cancelled}
         reports = [r for r in reports if r.case_id not in cancelled]

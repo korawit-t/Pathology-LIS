@@ -72,6 +72,14 @@ describe("ReportAnalyticsHub quality tabs", () => {
     expect(screen.getByText("Cyto–Path Concordance")).toBeInTheDocument();
   });
 
+  it("offers both to someone who screens cytology and also registers cases", async () => {
+    asRoles(["cytotechnologist", "register"]);
+    await qualityTabs();
+
+    expect(screen.getByText("Cyto-Histo Correlation")).toBeInTheDocument();
+    expect(screen.getByText("Cyto–Path Concordance")).toBeInTheDocument();
+  });
+
   it("offers histo the correlations but not concordance, as the server does", async () => {
     asRoles(["histo"]);
     await qualityTabs();

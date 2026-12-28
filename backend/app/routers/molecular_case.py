@@ -11,12 +11,12 @@ from app.core.roles import (
 )
 from app.db.database import get_db
 from app.dependencies.auth import (
-    CLINICIAN_FACING_ROLES,
     InternalStaffOnly,
     assert_hospital_scoped_access,
     check_password_status,
     get_current_user,
     get_scoped_hospital_ids,
+    sees_only_released_results,
 )
 from app.dependencies.step_up import require_step_up
 from app.models.user import User
@@ -204,11 +204,9 @@ def get_molecular_case(
     if not case:
         raise HTTPException(status_code=404, detail="Molecular case not found")
     _assert_case_in_scope(case, current_user)
-    # Whoever may write the result keeps it whatever other roles they hold:
-    # the result editor loads from here and saves back what it was given.
-    if not CAN_WRITE_REPORT.allows(current_user):
-        case = _without_unreleased_result(case, current_user)
-    return case
+    # The result editor loads from here and saves back what it was given, so
+    # whoever writes the result must get it, whatever other roles they hold.
+    return _without_unreleased_result(case, current_user)
 
 
 @router.patch("/{case_id}", response_model=MolecularCaseResponse, dependencies=[Depends(CAN_WRITE_REPORT)])
@@ -311,7 +309,7 @@ def _assert_result_released(case: dict, current_user: User) -> None:
     """
     if _is_released(case):
         return
-    if CLINICIAN_FACING_ROLES.intersection(current_user.roles or []):
+    if sees_only_released_results(current_user, CAN_READ_REPORT):
         raise HTTPException(
             status_code=403, detail="This result is awaiting pathologist sign-off."
         )
@@ -329,7 +327,7 @@ def _without_unreleased_result(case: dict, current_user: User) -> dict:
     in for anyone who may write it."""
     if _is_released(case):
         return case
-    if CLINICIAN_FACING_ROLES.intersection(current_user.roles or []):
+    if sees_only_released_results(current_user, CAN_READ_REPORT):
         return {**case, "result_text": None, "outlab_pdf_path": None}
     return case
 
