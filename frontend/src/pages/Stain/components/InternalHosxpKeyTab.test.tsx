@@ -69,6 +69,20 @@ describe("InternalHosxpKeyTab — which stains are listed", () => {
     expect(screen.getByText("All (1)")).toBeInTheDocument();
   });
 
+  it("names the block as its sticker does on a site that letters blocks across the case", async () => {
+    render(
+      <ThemeProvider>
+        <InternalHosxpKeyTab
+          blocks={[{ accession_no: "S26-00001", specimen_label: "2", block_no: 1, block_code: "D", stains: [stain()] }]}
+          onRefresh={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(await screen.findByText("D")).toBeInTheDocument();
+    expect(screen.queryByText("21")).not.toBeInTheDocument();
+  });
+
   it("resolves HN and patient name from the accession number", async () => {
     renderTab([stain()]);
 

@@ -79,8 +79,8 @@ const HospitalBillingPage: React.FC = () => {
 
     setLoading(true);
     try {
-      const startDateStr = dateRange[0].format("YYYY-MM-DDTHH:mm:ss");
-      const endDateStr = dateRange[1].format("YYYY-MM-DDTHH:mm:ss");
+      const startDateStr = dateRange[0].startOf("day").format("YYYY-MM-DDTHH:mm:ss");
+      const endDateStr = dateRange[1].endOf("day").format("YYYY-MM-DDTHH:mm:ss");
 
       const res = await SurgicalCaseService.getHospitalBillingSummary(
         startDateStr,
@@ -107,8 +107,8 @@ const HospitalBillingPage: React.FC = () => {
 
     setExportLoading(true);
     try {
-      const startDateStr = dateRange[0].format("YYYY-MM-DDTHH:mm:ss");
-      const endDateStr = dateRange[1].format("YYYY-MM-DDTHH:mm:ss");
+      const startDateStr = dateRange[0].startOf("day").format("YYYY-MM-DDTHH:mm:ss");
+      const endDateStr = dateRange[1].endOf("day").format("YYYY-MM-DDTHH:mm:ss");
       const fileName = `hospital_billing_${dayjs().format("YYYYMMDD_HHmm")}.pdf`;
 
       await SurgicalCaseService.downloadHospitalBillingSummaryPdf(

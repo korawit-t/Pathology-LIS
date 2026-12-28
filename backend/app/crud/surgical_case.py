@@ -2,7 +2,7 @@ import logging
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import func, or_, and_, exists, select, case
 from fastapi import HTTPException, status
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from app.utils.report_hospital import report_in_hospitals
 from app.utils.time import local_now
 from app.models.surgical_case import SurgicalCase
@@ -25,6 +25,8 @@ from app.enums.case_states import (
 )
 from app.utils.case_patch_guard import GROSSING_STATUSES, take_status
 from app.utils.number_lock import lock_number_series
+from app.utils.report_release import add_first_out_at
+from app.utils.stain_filters import is_special_stain_category
 
 
 def _get_next_accession_no(db: Session) -> str:
@@ -902,12 +904,16 @@ def get_hospital_billing_summary(
     end_date: datetime,
     hospital_id: int = None
 ):
+    """Whole days, both ends included, as the bill prints them: the page sends
+    midnight for a day picked in the calendar, and the cases registered during
+    the last day were left off."""
+    first_day, last_day = start_date.date(), end_date.date()
     query = (
         db.query(SurgicalCase)
         .options(selectinload(SurgicalCase.patient))
         .filter(
-            SurgicalCase.registered_at >= start_date,
-            SurgicalCase.registered_at <= end_date,
+            SurgicalCase.registered_at >= first_day,
+            SurgicalCase.registered_at < last_day + timedelta(days=1),
             SurgicalCase.status != "cancelled"
         )
     )
@@ -948,7 +954,6 @@ def get_hospital_billing_summary(
 
 
 def get_dashboard_summary(db: Session) -> dict:
-    from datetime import timedelta
     from app.crud.system_setting import get_master_settings
 
     setting = get_master_settings(db)
@@ -1077,7 +1082,7 @@ def get_workload_summary(db: Session, date_from=None, date_to=None, pathologist_
 
     he_slides = _stain_count(AnatomicalPathologyTest.name.ilike("%H&E%"))
     special_stain_slides = _stain_count(
-        AnatomicalPathologyTest.category == "Histochem",
+        is_special_stain_category(),
         ~AnatomicalPathologyTest.name.ilike("%H&E%"),
     )
     ihc_slides = _stain_count(AnatomicalPathologyTest.category == "IHC")
@@ -1103,7 +1108,7 @@ def get_workload_summary(db: Session, date_from=None, date_to=None, pathologist_
 
 def get_workload_daily(db: Session, date_from=None, date_to=None, pathologist_id: int = None) -> list:
     """Per-day workload breakdown for chart display."""
-    from datetime import time, timedelta
+    from datetime import time
 
     filters = [SurgicalCase.is_cancelled == False]
     if date_from:
@@ -1143,7 +1148,7 @@ def get_workload_daily(db: Session, date_from=None, date_to=None, pathologist_id
     daily_he = _daily_stain("he", AnatomicalPathologyTest.name.ilike("%H&E%"))
     daily_special = _daily_stain(
         "special",
-        AnatomicalPathologyTest.category == "Histochem",
+        is_special_stain_category(),
         ~AnatomicalPathologyTest.name.ilike("%H&E%"),
     )
     daily_ihc = _daily_stain("ihc", AnatomicalPathologyTest.category == "IHC")
@@ -1203,7 +1208,7 @@ def get_immuno_stats(db: Session) -> dict:
     """Count distinct cases with pending IHC or Special Stain block stains."""
     from app.models.molecular_case import MolecularCase
 
-    def _count(category_filter, is_external=None):
+    def _count(*kind, is_external=None):
         q = (
             db.query(func.count(SurgicalCase.id.distinct()))
             .join(SurgicalSpecimen, SurgicalSpecimen.case_id == SurgicalCase.id)
@@ -1212,23 +1217,23 @@ def get_immuno_stats(db: Session) -> dict:
             .join(AnatomicalPathologyTest, AnatomicalPathologyTest.id == SurgicalBlockStain.test_id)
             .filter(
                 SurgicalBlockStain.status == "pending",
-                AnatomicalPathologyTest.category == category_filter,
+                *kind,
                 SurgicalCase.status != "cancelled",
             )
         )
-        if category_filter == "Histochem":
-            q = q.filter(~AnatomicalPathologyTest.name.ilike("%H&E%"))
         if is_external is not None:
             q = q.filter(AnatomicalPathologyTest.is_external == is_external)
         return q.scalar() or 0
 
+    ihc = (AnatomicalPathologyTest.category == "IHC",)
+    special = (is_special_stain_category(), ~AnatomicalPathologyTest.name.ilike("%H&E%"))
     return {
-        "pending_ihc": _count("IHC"),
-        "pending_special_stain": _count("Histochem"),
-        "pending_ihc_internal": _count("IHC", is_external=False),
-        "pending_special_stain_internal": _count("Histochem", is_external=False),
-        "pending_ihc_outlab": _count("IHC", is_external=True),
-        "pending_special_stain_outlab": _count("Histochem", is_external=True),
+        "pending_ihc": _count(*ihc),
+        "pending_special_stain": _count(*special),
+        "pending_ihc_internal": _count(*ihc, is_external=False),
+        "pending_special_stain_internal": _count(*special, is_external=False),
+        "pending_ihc_outlab": _count(*ihc, is_external=True),
+        "pending_special_stain_outlab": _count(*special, is_external=True),
         "pending_molecular_outlab": (
             db.query(func.count(MolecularCase.id))
             .filter(MolecularCase.status == "pending", MolecularCase.is_cancelled == False)  # noqa: E712
@@ -1387,7 +1392,6 @@ def get_tat_stats(db: Session, date_from=None, date_to=None, pathologist_id: int
 
     filters = [
         SurgicalCase.is_cancelled == False,
-        SurgicalCase.report_at.isnot(None),
         SurgicalCase.registered_at.isnot(None),
     ]
     if date_from:
@@ -1398,15 +1402,13 @@ def get_tat_stats(db: Session, date_from=None, date_to=None, pathologist_id: int
         filters.append(SurgicalCase.pathologist_id == pathologist_id)
 
     cases = (
-        db.query(
-            SurgicalCase.id,
-            SurgicalCase.registered_at,
-            SurgicalCase.report_at,
-            SurgicalCase.is_express,
+        add_first_out_at(
+            db.query(SurgicalCase.id, SurgicalCase.registered_at, SurgicalCase.is_express), SurgicalCase
         )
         .filter(*filters)
         .all()
     )
+    cases = [c for c in cases if c.first_out_at]
 
     empty_dist = {"lt3": 0, "t3_5": 0, "t5_10": 0, "gt10": 0}
     if not cases:
@@ -1434,7 +1436,7 @@ def get_tat_stats(db: Session, date_from=None, date_to=None, pathologist_id: int
     on_time_count = 0
 
     for c in cases:
-        tat = business_days_between(c.registered_at, c.report_at, holidays)
+        tat = business_days_between(c.registered_at, c.first_out_at, holidays)
         month_key = c.registered_at.strftime("%Y-%m")
         monthly_map[month_key]["count"] += 1
         monthly_map[month_key]["total_days"] += tat
@@ -1490,7 +1492,6 @@ def get_tat_cases(db: Session, bucket: str, date_from=None, date_to=None, pathol
 
     filters = [
         SurgicalCase.is_cancelled == False,
-        SurgicalCase.report_at.isnot(None),
         SurgicalCase.registered_at.isnot(None),
     ]
     if date_from:
@@ -1503,16 +1504,17 @@ def get_tat_cases(db: Session, bucket: str, date_from=None, date_to=None, pathol
         filters.append(SurgicalCase.is_express == is_express)
 
     cases = (
-        db.query(SurgicalCase)
-        .join(Patient)
+        add_first_out_at(db.query(SurgicalCase).join(Patient), SurgicalCase)
         .filter(*filters)
         .order_by(SurgicalCase.registered_at.desc())
         .all()
     )
 
     result = []
-    for c in cases:
-        tat = business_days_between(c.registered_at, c.report_at, holidays)
+    for c, first_out_at in cases:
+        if not first_out_at:
+            continue
+        tat = business_days_between(c.registered_at, first_out_at, holidays)
         if _tat_bucket(tat) != bucket:
             continue
         result.append(
@@ -1523,7 +1525,7 @@ def get_tat_cases(db: Session, bucket: str, date_from=None, date_to=None, pathol
                 "patient_name": c.patient.name if c.patient else "Unknown",
                 "patient_ln": c.patient.ln if c.patient else None,
                 "registered_at": c.registered_at,
-                "report_at": c.report_at,
+                "report_at": first_out_at,
                 "tat_days": round(tat, 1),
                 "is_express": c.is_express,
             }

@@ -16,6 +16,7 @@ from app.crud.system_setting import get_master_settings
 from app.models.user import User
 from app.utils.disposal_guard import assert_no_pending_case
 from app.utils.time import local_now
+from app.utils.report_release import not_out_yet
 
 OPEN_STATUS = "PRINTED"
 DEFAULT_RETENTION_DAYS = 30
@@ -138,7 +139,12 @@ def create_batch(
 
     # ดูที่ report_at ไม่ใช่ status เพราะ surgical ออกผลจบได้หลายสถานะ
     # (signed out / addendum signed) และ report_at คือตัวเดียวกับที่ใช้นับอายุ
-    not_reported = [c.accession_no for c in cases if c.report_at is None]
+    # แต่ report_at ถูกใส่ตั้งแต่ตอนเซ็น จึงต้องดูด้วยว่าผลออกไปจริงแล้ว
+    # ไม่ใช่ยังรออนุมัติหรือถูกส่งกลับมาแก้
+    not_out = not_out_yet(db, cases)
+    not_reported = [
+        c.accession_no for c in cases if c.report_at is None or (SurgicalCase, c.id) in not_out
+    ]
     if not_reported:
         raise HTTPException(
             status_code=400,

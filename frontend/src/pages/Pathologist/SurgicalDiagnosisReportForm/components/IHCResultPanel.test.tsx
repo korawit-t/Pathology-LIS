@@ -247,6 +247,102 @@ describe("IHCResultPanel", () => {
     expect(screen.queryByPlaceholderText("value")).not.toBeInTheDocument();
   });
 
+  describe("the number goes with the option it was typed for", () => {
+    const erOptions = [
+      makeOption({ has_numeric: "%", numeric_unit: "%" }),
+      makeOption({ id: 2, option_label: "Negative", option_value: "negative" }),
+      makeOption({ id: 3, option_label: "Low positive", option_value: "low", has_numeric: "%", numeric_unit: "%" }),
+    ];
+    const marker = (selected_option: string, numeric_value: string | null) =>
+      makeMarker({
+        options: erOptions,
+        result: { id: 1, surgical_specimen_id: 5, ap_test_id: 10, selected_option, numeric_value, note: null, updated_at: "" },
+      });
+    const lastSaved = () => mockUpsertResult.mock.calls.at(-1)![0];
+
+    it("choosing an option that takes none drops it", async () => {
+      mockGetPanel.mockResolvedValue([marker("positive", "90")]);
+      renderPanel({ specimenId: 5, isLocked: false });
+      fireEvent.click(await screen.findByText("Negative"));
+      await waitFor(() => expect(mockUpsertResult).toHaveBeenCalled());
+      expect(lastSaved()).toMatchObject({ selected_option: "negative", numeric_value: null });
+    });
+
+    it("choosing another option that takes one keeps it", async () => {
+      mockGetPanel.mockResolvedValue([marker("positive", "90")]);
+      renderPanel({ specimenId: 5, isLocked: false });
+      fireEvent.click(await screen.findByText("Low positive"));
+      await waitFor(() => expect(mockUpsertResult).toHaveBeenCalled());
+      expect(lastSaved()).toMatchObject({ selected_option: "low", numeric_value: "90" });
+    });
+
+    it("a number left from before doesn't come back with Positive", async () => {
+      mockGetPanel.mockResolvedValue([marker("negative", "90")]);
+      renderPanel({ specimenId: 5, isLocked: false });
+      fireEvent.click(await screen.findByText("Positive"));
+      await waitFor(() => expect(mockUpsertResult).toHaveBeenCalled());
+      expect(lastSaved()).toMatchObject({ selected_option: "positive", numeric_value: null });
+    });
+
+    it("a number typed just before choosing Negative doesn't save Positive back", async () => {
+      mockGetPanel.mockResolvedValue([marker("positive", null)]);
+      renderPanel({ specimenId: 5, isLocked: false });
+      fireEvent.change(await screen.findByPlaceholderText(/31-40/), { target: { value: "90" } });
+      fireEvent.click(screen.getByText("Negative"));
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      await waitFor(() => expect(mockUpsertResult).toHaveBeenCalled());
+      expect(mockUpsertResult).toHaveBeenCalledTimes(1);
+      expect(lastSaved()).toMatchObject({ selected_option: "negative", numeric_value: null });
+    });
+
+    it("a slow save of the number can't put back the option changed meanwhile", async () => {
+      mockGetPanel.mockResolvedValue([marker("positive", null)]);
+      const answers: (() => void)[] = [];
+      mockUpsertResult.mockImplementation(
+        (payload) =>
+          new Promise((resolve) => {
+            answers.push(() => resolve({ id: 1, updated_at: "", ...payload }));
+          }),
+      );
+      renderPanel({ specimenId: 5, isLocked: false });
+      fireEvent.change(await screen.findByPlaceholderText(/31-40/), { target: { value: "90" } });
+      act(() => {
+        vi.advanceTimersByTime(700);
+      });
+      await waitFor(() => expect(answers).toHaveLength(1));
+      fireEvent.click(screen.getByText("Negative"));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(answers).toHaveLength(1); // waits its turn
+
+      await act(async () => answers[0]());
+      await waitFor(() => expect(answers).toHaveLength(2));
+      expect(lastSaved()).toMatchObject({ selected_option: "negative", numeric_value: null });
+      await act(async () => answers[1]());
+      await waitFor(() => expect(screen.queryByPlaceholderText(/31-40/)).not.toBeInTheDocument());
+    });
+
+    it("inserted text leaves out a number saved under Negative", async () => {
+      mockGetPanel.mockResolvedValue([marker("negative", "90")]);
+      renderPanel({ specimenId: 5, isLocked: false });
+      fireEvent.click(await screen.findByText("Insert → Diagnosis"));
+      const text = formRef.getFieldValue(["diagnoses", 5, "diagnosis"]);
+      expect(text).toContain("ER: Negative");
+      expect(text).not.toContain("90");
+    });
+
+    it("inserted text has the number just typed", async () => {
+      mockGetPanel.mockResolvedValue([marker("positive", "10")]);
+      renderPanel({ specimenId: 5, isLocked: false });
+      fireEvent.change(await screen.findByPlaceholderText(/31-40/), { target: { value: "90" } });
+      fireEvent.click(screen.getByText("Insert → Diagnosis"));
+      expect(formRef.getFieldValue(["diagnoses", 5, "diagnosis"])).toContain("ER: Positive, 90%");
+    });
+  });
+
   it("clicking an extra select-field tag saves the value, and toggles it off on re-click", async () => {
     mockGetPanel.mockResolvedValue([
       makeMarker({

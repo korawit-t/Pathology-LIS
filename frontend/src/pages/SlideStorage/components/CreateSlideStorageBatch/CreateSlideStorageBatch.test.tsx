@@ -132,30 +132,38 @@ describe("CreateSlideStorageBatch scanning", () => {
     expect(await screen.findByText("S26-00123 A1 (H&E #1)")).toBeInTheDocument();
   });
 
-  it("refuses a partial code that matches more than one case", async () => {
-    // Mis-filing a slide under a neighbouring accession is worse than asking.
+  it.each([
+    ["an id that starts another slide's id", "BKK01-SBS-1"],
+    ["the bare id of one", "SBS-1"],
+    ["block A1 of a case whose A10 is waiting", "S26-00500A1"],
+    ["part of an accession no", "S26-0012"],
+  ])("doesn't pick another slide for %s", async (_what, code) => {
+    // The slide in hand isn't waiting here (filed already, or of another
+    // stain category), so nothing may be filed in its place.
     mocked(SlideStorageService.getPendingSlidesTree).mockResolvedValue([
       ...PENDING_TREE,
       {
         key: "case-2",
         id: 2,
-        code: "S26-00124",
+        code: "S26-00500",
         isCase: true,
         children: [
           {
             key: 21,
             id: 21,
-            code: "S26-00124 A1 (H&E #1)",
+            code: "S26-00500 A10 (H&E #1)",
             isCase: false,
-            barcodes: ["BKK01-SBS-21", "SBS-21", "S26-00124A01", "S26-00124A1"],
+            barcodes: ["BKK01-SBS-21", "SBS-21", "S26-00500A10"],
           },
         ],
       },
     ]);
     renderBatch();
-    await scan("S26-0012");
+    await scan(code);
 
-    expect(await screen.findByText(/matches 2 cases/i)).toBeInTheDocument();
+    expect(
+      (await screen.findAllByText("Slide not found in pending storage queue")).length,
+    ).toBeGreaterThan(0);
     expect(screen.getByText("Slides (0)")).toBeInTheDocument();
   });
 
@@ -164,8 +172,8 @@ describe("CreateSlideStorageBatch scanning", () => {
     await scan("S26-99999A01");
 
     expect(
-      await screen.findByText("Slide not found in pending storage queue"),
-    ).toBeInTheDocument();
+      (await screen.findAllByText("Slide not found in pending storage queue")).length,
+    ).toBeGreaterThan(0);
   });
 
   it("sends the scanned stain ids on save", async () => {

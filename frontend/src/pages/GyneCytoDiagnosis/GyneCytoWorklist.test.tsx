@@ -86,14 +86,14 @@ describe("GyneCytoWorklist — QC Review tab", () => {
 
     expect(await screen.findByText("C26-00001")).toBeInTheDocument();
     expect(mockGetAll).toHaveBeenCalledWith(
-      expect.objectContaining({ status: "pending_review", pathologist_id: PATHOLOGIST.id, limit: 50 }),
+      expect.objectContaining({ status: "pending_review", pathologist_id: PATHOLOGIST.id, skip: 0 }),
     );
 
     fireEvent.click(within(segmented(1)).getByText("Unassigned"));
 
     expect(await screen.findByText("C26-00003")).toBeInTheDocument();
     expect(mockGetAll).toHaveBeenCalledWith(
-      expect.objectContaining({ status: "pending_review", pathologist_unassigned: true, limit: 50 }),
+      expect.objectContaining({ status: "pending_review", pathologist_unassigned: true, skip: 0 }),
     );
     expect(screen.queryByText("C26-00001")).not.toBeInTheDocument();
   });
@@ -118,5 +118,68 @@ describe("GyneCytoWorklist — QC Review tab", () => {
 
     expect(await screen.findByText("QC Slide Queue")).toBeInTheDocument();
     expect(screen.queryByText("QC Review")).not.toBeInTheDocument();
+  });
+});
+
+describe("GyneCytoWorklist — more cases than one page", () => {
+  const CYTOTECH = { id: 9, roles: ["cytotechnologist"] };
+  const stainedCase = (n: number) => ({
+    id: n,
+    accession_no: `C26-${String(n).padStart(5, "0")}`,
+    status: "stained",
+    hn: `HN${n}`,
+    patient: { name: `Pt${n}`, ln: "Test" },
+  });
+  // Newest first, as the server sends them.
+  const STAINED = Array.from({ length: 240 }, (_, i) => stainedCase(240 - i));
+
+  const rowNumbers = () =>
+    Array.from(document.querySelectorAll(".ant-table-tbody tr.gyne-worklist-row")).map(
+      (row) => row.textContent?.match(/C26-\d+/)?.[0],
+    );
+  const goToPage = (n: number) =>
+    fireEvent.click(document.querySelector(`.ant-pagination-item-${n}`)!);
+
+  beforeEach(() => {
+    mockGetCurrentUser.mockResolvedValue(CYTOTECH as never);
+    mockGetAll.mockImplementation((params) => {
+      const p = (params ?? {}) as Record<string, unknown>;
+      // Awaiting co-sign: one of the stained cases again.
+      let rows = p.signed_by ? [STAINED[0]] : p.signer_id || p.status === "pending_review" || p.is_express ? [] : STAINED;
+      if (p.search) rows = rows.filter((c) => c.accession_no.includes(p.search as string));
+      const skip = (p.skip as number) ?? 0;
+      return Promise.resolve({
+        items: rows.slice(skip, skip + ((p.limit as number) ?? 20)),
+        total: rows.length,
+      } as never);
+    });
+  });
+
+  it("Pending Report lists every case, oldest first, and keeps its count", async () => {
+    render(<GyneCytoWorklist onSelectCase={vi.fn()} standAlone={false} />);
+    const label = (await screen.findByText("Pending Report")).closest("label")!;
+    const badge = () => within(label).getByTitle("240");
+    await waitFor(() => expect(badge()).toBeInTheDocument());
+
+    fireEvent.click(screen.getByText("Pending Report"));
+    await waitFor(() => expect(rowNumbers()[0]).toBe("C26-00001"));
+    expect(badge()).toBeInTheDocument();
+
+    goToPage(5);
+    await waitFor(() => expect(rowNumbers().at(-1)).toBe("C26-00240"));
+  });
+
+  it("All asks the server for the page chosen, and a search starts at page 1", async () => {
+    render(<GyneCytoWorklist onSelectCase={vi.fn()} standAlone={false} />);
+    await waitFor(() => expect(rowNumbers()).toHaveLength(50));
+
+    goToPage(5);
+    await waitFor(() => expect(rowNumbers()).toHaveLength(40));
+    expect(rowNumbers()).toContain("C26-00001");
+
+    const box = screen.getByPlaceholderText("Search Accession / Patient");
+    fireEvent.change(box, { target: { value: "C26-00123" } });
+    fireEvent.click(document.querySelector(".ant-input-search-btn, .ant-input-search-button")!);
+    await waitFor(() => expect(rowNumbers()).toEqual(["C26-00123"]));
   });
 });

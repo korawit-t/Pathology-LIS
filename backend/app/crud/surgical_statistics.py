@@ -17,12 +17,13 @@ from app.models.gyne_cyto_case import GyneCytologyCase
 from app.models.nongyne_cyto_case import NongyneCytologyCase
 from app.models.outlab_consult import OutlabConsultRun, OutlabConsultRunDetail
 from app.models.user import User
+from app.utils.report_release import add_first_out_at
 
 
 def get_surgical_statistics(
     db: Session, start_date: date, end_date: date, pathologist_id: int = None
 ):
-    query = db.query(SurgicalCase).filter(
+    query = add_first_out_at(db.query(SurgicalCase), SurgicalCase).filter(
         func.date(SurgicalCase.registered_at) >= start_date,
         func.date(SurgicalCase.registered_at) <= end_date,
         SurgicalCase.is_cancelled == False
@@ -31,7 +32,8 @@ def get_surgical_statistics(
     if pathologist_id:
         query = query.filter(SurgicalCase.pathologist_id == pathologist_id)
 
-    all_cases = query.all()
+    rows = query.all()
+    all_cases = [case for case, _ in rows]
     total_cases = len(all_cases)
 
     daily_stats_map = defaultdict(lambda: {"total_cases": 0, "total_tt_seconds": 0, "valid_tt_count": 0})
@@ -42,17 +44,17 @@ def get_surgical_statistics(
         reg_date = case.registered_at.strftime("%Y-%m-%d")
         daily_stats_map[reg_date]["total_cases"] += 1
 
-    completed_cases = [c for c in all_cases if c.is_reported]
-
     total_tt_seconds = 0
     valid_tt_count = 0
 
     tt_distribution_map = defaultdict(int)
 
-    for case in completed_cases:
-        if case.report_at and case.registered_at:
+    # Out once stays reported: an addendum being corrected doesn't take the
+    # first report back.
+    for case, first_out_at in rows:
+        if first_out_at and case.registered_at:
             reg_date = case.registered_at.strftime("%Y-%m-%d")
-            delta = case.report_at - case.registered_at
+            delta = first_out_at - case.registered_at
 
             daily_stats_map[reg_date]["total_tt_seconds"] += delta.total_seconds()
             daily_stats_map[reg_date]["valid_tt_count"] += 1

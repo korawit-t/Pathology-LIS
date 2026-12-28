@@ -33,6 +33,7 @@ from app.crud import cyto_path_correlation as cyto_path_qc
 from app.crud.gyne_qc_guard import QC_REVIEW_DENIED, assert_not_awaiting_qc, deny
 from app.core.roles import CAN_REVIEW_GYNE_QC
 from app.services.notification_service import notify_event
+from app.utils.report_release import last_out_at
 
 _BKK = ZoneInfo("Asia/Bangkok")
 
@@ -786,6 +787,7 @@ def complete_gyne_review(
         clear_signatures(db, case_id)
         if latest_report:
             latest_report.status = GyneReportStatus.DRAFT
+        db_case.report_at = last_out_at(db, db_case)
     else:
         # agree → pathologist's review IS the approval, publish directly.
         # Record the reviewer's actual signature time now — it was left null

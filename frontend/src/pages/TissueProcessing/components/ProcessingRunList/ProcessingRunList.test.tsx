@@ -63,6 +63,8 @@ beforeEach(() => {
         makeItem(3, "A", 3, { tissue_count: 0 }),
         makeItem(4, "B", 1, { is_tissue_uncountable: true, tissue_count: null }),
         makeItem(5, "B", 2, { tissue_count: null }),
+        // A site that letters blocks across the case: specimen 2, block D.
+        makeItem(6, "2", 1, { tissue_count: 3, block_code: "D" }),
       ],
     },
   ]);
@@ -94,6 +96,13 @@ describe("ProcessingRunList run detail", () => {
     await openRunDetail();
 
     expect(screen.getByText("B2")).toBeInTheDocument();
+  });
+
+  it("names a block as its cassette does when letters run across the case", async () => {
+    await openRunDetail();
+
+    expect(screen.getByText("D(3)")).toBeInTheDocument();
+    expect(screen.queryByText(/^21/)).not.toBeInTheDocument();
   });
 
   it("no longer carries a separate case-total column", async () => {

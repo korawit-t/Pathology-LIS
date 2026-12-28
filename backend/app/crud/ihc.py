@@ -73,6 +73,17 @@ def delete_option(db: Session, option_id: int) -> bool:
     return True
 
 
+def takes_number(options: List[IHCMarkerOption], selected_option: str | None) -> bool:
+    """Whether a result's number belongs to the option chosen ("Positive" takes
+    a %, "Negative" doesn't). The panel shows the number box only with an option
+    that takes one, so a number under any other is left over from an earlier
+    choice. An option an admin has since removed can't say: its number stays."""
+    if not selected_option:
+        return False
+    option = next((o for o in options if o.option_value == selected_option), None)
+    return option is None or bool(option.has_numeric or option.numeric_unit)
+
+
 # ── Results (pathologist) ─────────────────────────────────────────────────────
 
 def _get_or_create_result(db: Session, surgical_specimen_id: int, ap_test_id: int) -> IHCResult:
@@ -91,7 +102,8 @@ def _get_or_create_result(db: Session, surgical_specimen_id: int, ap_test_id: in
 def upsert_result(db: Session, obj_in: IHCResultUpsert) -> IHCResult:
     existing = _get_or_create_result(db, obj_in.surgical_specimen_id, obj_in.ap_test_id)
     existing.selected_option = obj_in.selected_option
-    existing.numeric_value = obj_in.numeric_value
+    options = get_options_by_marker(db, obj_in.ap_test_id)
+    existing.numeric_value = obj_in.numeric_value if takes_number(options, obj_in.selected_option) else None
     existing.note = obj_in.note
 
     _sync_stain_status(
@@ -307,7 +319,7 @@ def generate_ihc_text(panel: list) -> str:
                     label = opt.option_label
                     break
             parts.append(label)
-        if result.numeric_value is not None:
+        if result.numeric_value is not None and takes_number(item.get("options", []), result.selected_option):
             # Find numeric unit from the matching option
             unit = ""
             for opt in item.get("options", []):

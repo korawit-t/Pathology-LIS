@@ -4,6 +4,7 @@ from app.models.surgical_specimen import SurgicalSpecimen
 from app.models.surgical_case import SurgicalCase
 from app.models.anatomical_pathology_test import AnatomicalPathologyTest
 from app.schemas.surgical_specimen_ap_test import SpecimenAPTestCreate
+from app.utils.stain_filters import is_special_stain
 from app.enums.case_states import (
     SURGICAL_STAIN_HOLDS,
     SURGICAL_TERMINAL,
@@ -42,7 +43,7 @@ def create_specimen_test(db: Session, data: SpecimenAPTestCreate):
         ):
             if ap_test.category == "IHC":
                 case.status = "pending immuno"
-            elif ap_test.category == "Histochem":
+            elif is_special_stain(ap_test.category):
                 case.status = "pending special stains"
 
     db.commit()
@@ -85,7 +86,7 @@ def delete_specimen_test(db: Session, item_id: int):
             can_flag = surgical_at_or_past(case.status, "stained")
             if can_flag and "IHC" in categories:
                 case.status = "pending immuno"
-            elif can_flag and "Histochem" in categories:
+            elif can_flag and any(is_special_stain(c) for c in categories):
                 case.status = "pending special stains"
             elif case.status in SURGICAL_STAIN_HOLDS:
                 # ไม่เหลือรายการ IHC/Histochem แล้ว — เคลียร์ธงรอผลย้อมทิ้ง

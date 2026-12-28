@@ -51,6 +51,7 @@ import NongyneStainOrderPage, {
   isNongyneOrderableTest,
 } from "./NongyneStainOrderPage";
 import { getErrorDetail } from "../../../utils/errorHandler";
+import { numberText, takesNumber, useTypedNumbers } from "../../../utils/ihcNumber";
 
 const { Text } = Typography;
 
@@ -79,11 +80,8 @@ function generateIHCHtml(
         const opt = item.options.find((o) => o.option_value === result.selected_option);
         parts.push(opt ? opt.option_label : result.selected_option);
       }
-      if (result.numeric_value != null) {
-        const opt = item.options.find((o) => o.numeric_unit);
-        const unit = opt?.numeric_unit ?? "";
-        parts.push(`${result.numeric_value}${unit}`);
-      }
+      const number = numberText(item.options, result);
+      if (number) parts.push(number);
       if (result.note) parts.push(`(${result.note})`);
       return parts.length ? { marker: item.marker_name, value: parts.join(", ") } : null;
     })
@@ -158,7 +156,7 @@ const SortableMarkerRow: React.FC<SortableMarkerRowProps> = ({
   const selectedValue = item.result?.selected_option ?? null;
   const numericValue = item.result?.numeric_value ?? null;
   const selectedOpt = item.options.find((o) => o.option_value === selectedValue);
-  const showNumeric = selectedOpt?.has_numeric && !isLocked;
+  const showNumeric = !!selectedOpt && takesNumber(item.options, selectedValue) && !isLocked;
 
   return (
     <div ref={setNodeRef} style={style}>
@@ -235,7 +233,6 @@ const NongyneIHCResultPanel: React.FC<NongyneIHCResultPanelProps> = ({
     | "bullet"
     | "plain"
     | undefined;
-  const numericTimers = useRef<Record<number, ReturnType<typeof setTimeout>>>({});
   const saveOrderTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [orderPageOpen, setOrderPageOpen] = useState(false);
   // Special stains ordered from the Stain Orders page — they have no result
@@ -320,10 +317,23 @@ const NongyneIHCResultPanel: React.FC<NongyneIHCResultPanelProps> = ({
     });
   };
 
-  const save = async (apTestId: number, patch: Partial<NongyneIHCResultUpsert>) => {
+  // One save at a time for each marker, built on what the one before it saved:
+  // a slow earlier answer can't put back the option just changed.
+  const latestPanel = useRef(panel);
+  latestPanel.current = panel;
+  const saveQueue = useRef(new Map<number, Promise<void>>());
+  const save = (apTestId: number, patch: Partial<NongyneIHCResultUpsert>) => {
+    const turn = (saveQueue.current.get(apTestId) ?? Promise.resolve()).then(() =>
+      saveNow(apTestId, patch),
+    );
+    saveQueue.current.set(apTestId, turn);
+    return turn;
+  };
+
+  const saveNow = async (apTestId: number, patch: Partial<NongyneIHCResultUpsert>) => {
     setSaving((s) => ({ ...s, [apTestId]: true }));
     try {
-      const current = panel.find((p) => p.ap_test_id === apTestId);
+      const current = latestPanel.current.find((p) => p.ap_test_id === apTestId);
       const payload: NongyneIHCResultUpsert = {
         case_id: caseId,
         ap_test_id: apTestId,
@@ -333,9 +343,10 @@ const NongyneIHCResultPanel: React.FC<NongyneIHCResultPanelProps> = ({
         ...patch,
       };
       const saved = await IHCService.upsertNongyneResult(payload);
-      setPanel((prev) =>
-        prev.map((item) => (item.ap_test_id === apTestId ? { ...item, result: saved } : item))
-      );
+      const withSaved = (items: typeof panel) =>
+        items.map((item) => (item.ap_test_id === apTestId ? { ...item, result: saved } : item));
+      latestPanel.current = withSaved(latestPanel.current);
+      setPanel(withSaved);
     } catch (err) {
       message.error(getErrorDetail(err) || "Failed to save IHC result");
     } finally {
@@ -343,21 +354,36 @@ const NongyneIHCResultPanel: React.FC<NongyneIHCResultPanelProps> = ({
     }
   };
 
+  const typedNumbers = useTypedNumbers<number>((apTestId, value) =>
+    save(apTestId, { numeric_value: value }),
+  );
+
   const handleOptionClick = (apTestId: number, value: string) => {
     const current = panel.find((p) => p.ap_test_id === apTestId);
-    const newValue = current?.result?.selected_option === value ? null : value;
-    save(apTestId, { selected_option: newValue });
-  };
-
-  const handleNumericChange = (apTestId: number, value: number | null) => {
-    clearTimeout(numericTimers.current[apTestId]);
-    numericTimers.current[apTestId] = setTimeout(() => {
-      save(apTestId, { numeric_value: value });
-    }, 600);
+    const selected = current?.result?.selected_option;
+    const newValue = selected === value ? null : value;
+    // The number goes with the option it was typed for, or on to one that takes
+    // a number too: its box stays on screen.
+    const options = current?.options ?? [];
+    const keepNumber = takesNumber(options, selected) && takesNumber(options, newValue);
+    const number = typedNumbers.current(apTestId, current?.result?.numeric_value);
+    typedNumbers.cancel(apTestId);
+    save(apTestId, { selected_option: newValue, numeric_value: keepNumber ? number : null });
   };
 
   const insertText = (target: "microscopic_description" | "diagnosis") => {
-    const html = generateIHCHtml(panel, currentPrefix, currentLineFormat);
+    const typed = panel.map((item) =>
+      item.result
+        ? {
+            ...item,
+            result: {
+              ...item.result,
+              numeric_value: typedNumbers.current(item.ap_test_id, item.result.numeric_value),
+            },
+          }
+        : item,
+    );
+    const html = generateIHCHtml(typed, currentPrefix, currentLineFormat);
     if (!html) {
       message.warning("No IHC results to insert");
       return;
@@ -542,7 +568,7 @@ const NongyneIHCResultPanel: React.FC<NongyneIHCResultPanelProps> = ({
                   isLocked={isLocked}
                   saving={!!saving[item.ap_test_id]}
                   onOptionClick={handleOptionClick}
-                  onNumericChange={handleNumericChange}
+                  onNumericChange={typedNumbers.onType}
                 />
               ))}
             </div>

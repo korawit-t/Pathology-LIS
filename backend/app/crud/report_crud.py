@@ -20,6 +20,7 @@ from app.crud import his_export_log as his_export_crud
 from app.crud.surgical_report import build_surgical_export_payload
 from app.crud.surgical_block_stain import mark_case_stains_released, unmark_unreleased_stains
 from app.utils.cosign_guard import assert_can_cosign
+from app.utils.report_release import last_out_at
 
 
 def _round_of(db: Session, report: SurgicalReport) -> int:
@@ -120,6 +121,7 @@ def process_report_approval(
             # and leaves the case cancelled.
             if not db_case.is_cancelled:
                 db_case.is_reported = False
+                db_case.report_at = last_out_at(db, db_case)
                 # 🚩 ถอยสถานะกลับไปเป็น grossing/processing/working
                 # (หรือรักษาตาม is_slide_prepped เป็นหลัก)
                 if db_case.is_slide_prepped:

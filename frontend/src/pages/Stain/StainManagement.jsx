@@ -194,8 +194,7 @@ const BlockTable = ({ block, onDelete, onAddStain, onPrintStickers }) => {
         }}
       >
         <Tag color="blue" style={{ fontWeight: 600, fontSize: 13, margin: 0 }}>
-          {block.specimen_label}
-          {block.block_no}
+          {formatBlockCode(block)}
         </Tag>
         {block.is_decal && (
           <Tag color="volcano" style={{ fontSize: 11, margin: 0 }}>
@@ -807,8 +806,7 @@ const StainManagement = ({ onNavigate }) => {
           <Space>
             <PlusOutlined />
             <span>
-              Add Stain — Block {selectedBlock?.specimen_label}
-              {selectedBlock?.block_no}
+              Add Stain — Block {formatBlockCode(selectedBlock)}
             </span>
           </Space>
         }

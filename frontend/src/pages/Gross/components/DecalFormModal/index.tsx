@@ -132,7 +132,7 @@ const DecalFormModal: React.FC<DecalFormModalProps> = ({
         fix_start_by_id: values.fix_start_by_id ?? null,
       });
       if (updated) {
-        message.success(`Block ${block!.specimen_label}${block!.block_no} — Extended Fixation started`);
+        message.success(`Block ${formatBlockCode(block)} — Extended Fixation started`);
         onSuccess(updated);
       }
     } catch (err: any) {
@@ -157,7 +157,7 @@ const DecalFormModal: React.FC<DecalFormModalProps> = ({
         fix_end_by_id: values.fix_end_by_id ?? null,
       });
       if (updated) {
-        message.success(`Block ${block!.specimen_label}${block!.block_no} — Extended Fixation complete`);
+        message.success(`Block ${formatBlockCode(block)} — Extended Fixation complete`);
         onSuccess(updated);
         onClose();
       }
@@ -182,7 +182,7 @@ const DecalFormModal: React.FC<DecalFormModalProps> = ({
       }
       const updated = await patchBlock(payload);
       if (updated) {
-        message.success(`Block ${block!.specimen_label}${block!.block_no} — Fixation step undone`);
+        message.success(`Block ${formatBlockCode(block)} — Fixation step undone`);
         onSuccess(updated);
       }
     } catch (err: any) {
@@ -204,7 +204,7 @@ const DecalFormModal: React.FC<DecalFormModalProps> = ({
         fix_end_by_id: null,
       });
       if (updated) {
-        message.success(`Block ${block!.specimen_label}${block!.block_no} — Extended Fixation cancelled`);
+        message.success(`Block ${formatBlockCode(block)} — Extended Fixation cancelled`);
         onSuccess(updated);
         onClose();
       }
@@ -227,7 +227,7 @@ const DecalFormModal: React.FC<DecalFormModalProps> = ({
         decal_start_by_id: values.decal_start_by_id ?? null,
       });
       if (updated) {
-        message.success(`Block ${block!.specimen_label}${block!.block_no} — Decal started`);
+        message.success(`Block ${formatBlockCode(block)} — Decal started`);
         onSuccess(updated);
       }
     } catch (err: any) {
@@ -252,7 +252,7 @@ const DecalFormModal: React.FC<DecalFormModalProps> = ({
         decal_end_by_id: values.decal_end_by_id ?? null,
       });
       if (updated) {
-        message.success(`Block ${block!.specimen_label}${block!.block_no} — Decal complete`);
+        message.success(`Block ${formatBlockCode(block)} — Decal complete`);
         onSuccess(updated);
         onClose();
       }

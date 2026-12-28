@@ -14,32 +14,7 @@ from typing import Iterable
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from app.models.gyne_cyto_case import GyneCytologyCase
-from app.models.gyne_cyto_report import GyneCytoReport
-from app.models.nongyne_cyto_case import NongyneCytologyCase
-from app.models.nongyne_cyto_report import NongyneCytoReport
-from app.models.surgical_case import SurgicalCase
-from app.models.surgical_report import SurgicalReport
-
-_REPORT_MODEL = {
-    SurgicalCase: SurgicalReport,
-    GyneCytologyCase: GyneCytoReport,
-    NongyneCytologyCase: NongyneCytoReport,
-}
-
-
-def _with_published_report(db: Session, cases) -> set:
-    found = set()
-    for case_model, report_model in _REPORT_MODEL.items():
-        ids = [case.id for case in cases if type(case) is case_model]
-        if ids:
-            found.update(
-                (case_model, case_id)
-                for (case_id,) in db.query(report_model.case_id).filter(
-                    report_model.case_id.in_(ids), report_model.status == "published"
-                )
-            )
-    return found
+from app.utils.report_release import not_out_yet
 
 
 def assert_no_pending_case(cases: Iterable) -> None:
@@ -57,12 +32,8 @@ def assert_cases_done(db: Session, cases: Iterable) -> None:
 
     A cancelled case will never be reported, so it doesn't wait for one."""
     cases = [c for c in cases if c is not None and not c.is_cancelled]
-    published = _with_published_report(db, cases)
-    waiting = sorted({
-        c.accession_no or str(c.id)
-        for c in cases
-        if c.report_at is None and (type(c), c.id) not in published
-    })
+    not_out = not_out_yet(db, cases)
+    waiting = sorted({c.accession_no or str(c.id) for c in cases if (type(c), c.id) in not_out})
     if waiting:
         raise HTTPException(
             status_code=400,

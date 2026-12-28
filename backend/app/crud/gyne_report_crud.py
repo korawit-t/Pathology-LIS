@@ -13,6 +13,7 @@ from app.utils.report_approval import APPROVE_ACTIONS, REJECT_ACTIONS, assert_aw
 from app.utils.release_guard import assert_not_cancelled
 from app.utils.time import local_now
 from app.utils.cosign_guard import assert_can_cosign
+from app.utils.report_release import last_out_at
 
 
 def process_gyne_report_approval(
@@ -130,6 +131,7 @@ def process_gyne_report_approval(
             if db_case and not db_case.is_cancelled:
                 db_case.status = "screened"  # Back to screened state for correction
                 db_case.is_reported = False
+                db_case.report_at = last_out_at(db, db_case)
 
     else:
         raise HTTPException(status_code=400, detail=f"Unknown action: {action}")

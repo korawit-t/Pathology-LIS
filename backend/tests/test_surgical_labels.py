@@ -9,6 +9,8 @@ on specimen 1 then takes the letter after the last one in the case).
 The settings row is shared by every test in the run (real Postgres, commits
 persist), so the `labels` fixture always puts the defaults back."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from app.crud.surgical_block import create_block, delete_block
@@ -19,6 +21,7 @@ from app.models.surgical_specimen import SurgicalSpecimen
 from app.models.system_setting import SystemSetting
 from app.schemas.surgical_block import SurgicalBlockCreate
 from app.schemas.surgical_specimen import SurgicalSpecimenCreate
+from app.schemas.wsi_slide_link import WsiSlideLinkResponse
 from app.utils.submitted_sections import build_submitted_sections_text, fetch_blocks_by_specimen
 from app.utils.surgical_labels import (
     label_sort_key,
@@ -26,8 +29,14 @@ from app.utils.surgical_labels import (
     next_specimen_label,
     seq_to_letters,
 )
+from app.utils.time import local_now
 
-from tests.factories import make_bare_case, make_signable_case
+from tests.factories import (
+    make_anatomical_pathology_test,
+    make_bare_case,
+    make_block_stain,
+    make_signable_case,
+)
 
 
 def _apply(db, scheme="letter_number", delete_mode="renumber"):
@@ -370,3 +379,41 @@ class TestSwitchingTheSettingLeavesCasesAlone:
 
         assert s3.specimen_label == "3"
         assert _codes(db, case) == [("1", "A"), ("1", "B"), ("2", "C"), ("3", "D")]
+
+
+def test_the_outlab_sheet_and_a_linked_slide_carry_the_printed_letter(db, admin_user, admin_client):
+    """Case-wide letters (1, 2, 3 / A, B, C): the sheet sent with the slides
+    named specimen 2's first block "21" while its sticker reads D."""
+    case = make_bare_case(db, registrar_id=admin_user[0].id)
+    test = make_anatomical_pathology_test(db, category="IHC", name="CK7", is_external=True)
+    printed = {}
+    seq = 0
+    for label, count in (("1", 3), ("2", 2)):
+        specimen = SurgicalSpecimen(case_id=case.id, specimen_label=label, specimen_name=f"specimen {label}")
+        db.add(specimen)
+        db.commit()
+        for block_no in range(1, count + 1):
+            seq += 1
+            block = SurgicalBlock(
+                specimen_id=specimen.id, block_no=block_no, case_block_seq=seq, status="sectioned"
+            )
+            db.add(block)
+            db.commit()
+            printed[make_block_stain(db, block.id, test_id=test.id).id] = "ABCDE"[seq - 1]
+
+    res = admin_client.post(
+        "/surgical-block-stains/outlab-runs", json={"destination_lab": "Lab X", "stain_ids": list(printed)}
+    )
+    assert res.status_code in (200, 201), res.text
+    run_id = res.json()["id"]
+    run = next(r for r in admin_client.get("/surgical-block-stains/outlab-runs").json() if r["id"] == run_id)
+
+    assert {d["stain_id"]: d["block_code"] for d in run["details"]} == printed
+    assert {d["stain_id"]: d["stain_order"]["block_code"] for d in run["details"]} == printed
+
+    link = SimpleNamespace(
+        id=1, wsi_file_id=1, surgical_block_id=block.id, stain_type="H&E", is_primary=True,
+        link_method="manual", link_confidence=1.0, status="confirmed", linked_at=local_now(),
+        confirmed_at=None, notes=None, surgical_block=block,
+    )
+    assert WsiSlideLinkResponse.model_validate(link).block_code == "E"
