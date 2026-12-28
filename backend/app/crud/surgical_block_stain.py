@@ -22,7 +22,7 @@ from app.models.surgical_block_stain import (
 from app.models.nongyne_cyto_stain import NongyneCytologyStain
 from app.models.nongyne_cyto_case import NongyneCytologyCase
 from app.utils.block_workflow import stage_filter
-from app.utils.stain_filters import is_keyable_stain, is_not_he_base_test
+from app.utils.stain_filters import is_keyable_stain, is_not_he_base_test, is_special_stain
 from app.enums.case_states import (
     SURGICAL_CONTENT_LOCKED,
     SURGICAL_STAIN_HOLDS,
@@ -182,10 +182,10 @@ def _update_case_status_from_block_stains(db: Session, case_id: int) -> None:
     can_flag = surgical_at_or_past(case.status, "stained")
     if can_flag and "IHC" in categories:
         case.status = "pending immuno"
-    elif can_flag and "Histochem" in categories:
+    elif can_flag and any(is_special_stain(c) for c in categories):
         case.status = "pending special stains"
     elif case.status in SURGICAL_STAIN_HOLDS:
-        # No pending IHC/Histochem stains remain — clear the flag. Without
+        # No pending IHC/special stains remain — clear the flag. Without
         # this, deleting the last one left the case stuck showing a pending
         # state forever (this function otherwise only ever sets the flag,
         # never clears it).
@@ -209,7 +209,7 @@ def create_stain(db: Session, obj_in: StainCreate, registrar_id: int | None = No
     # Update case status when a pending IHC or special stain is ordered at block level
     if obj_in.test_id and not obj_in.is_recut:
         ap_test = db.get(AnatomicalPathologyTest, obj_in.test_id)
-        if ap_test and ap_test.category in ("IHC", "Histochem"):
+        if ap_test and (ap_test.category == "IHC" or is_special_stain(ap_test.category)):
             block = db.get(SurgicalBlock, obj_in.block_id)
             if block and block.specimen_id:
                 specimen = db.get(SurgicalSpecimen, block.specimen_id)
@@ -225,7 +225,7 @@ def create_stain(db: Session, obj_in: StainCreate, registrar_id: int | None = No
                     ):
                         if ap_test.category == "IHC":
                             case.status = "pending immuno"
-                        elif ap_test.category == "Histochem" and case.status != "pending immuno":
+                        elif case.status != "pending immuno":
                             case.status = "pending special stains"
 
         # Ordering a Molecular-category test spawns its own M26- case, with this
@@ -837,8 +837,8 @@ def get_outlab_runs(db: Session, skip: int = 0, limit: int = 100):
             if stain:
                 block = stain.block
                 if block:
+                    block_code = block.block_code
                     if block.specimen:
-                        block_code = f"{block.specimen.specimen_label}{block.block_no}"
                         case = block.specimen.case
                         if case:
                             accession_no = case.accession_no
@@ -846,8 +846,6 @@ def get_outlab_runs(db: Session, skip: int = 0, limit: int = 100):
                             hospital_id = case.hospital_id
                             if case.patient:
                                 patient_name = full_patient_name(case.patient) or None
-                    else:
-                        block_code = str(block.block_no)
                 stain_dict = {
                     "id": stain.id,
                     "block_id": stain.block_id,

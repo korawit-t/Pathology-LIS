@@ -27,6 +27,7 @@ import { useAuth } from "../../../hooks/useAuth";
 import { useCaseInfoByAccession } from "../../../hooks/useCaseInfoByAccession";
 import BlockHistoryDrawer from "../../SurgicalBlock/components/BlockHistoryDrawer";
 import { formatPatientName } from "../../../utils/patientName";
+import { formatBlockCode } from "../../../utils/blockLabel";
 import type { NongynePendingOutlabStain } from "../../../types/nongyne-stain";
 import type { OutlabBlock, CaseInfo, ExternalLab, OutlabQueueRow } from "./types";
 import { NongyneTag } from "./components/OutlabCellRenderers";
@@ -122,7 +123,7 @@ export const PendingQueueTab: React.FC<PendingQueueTabProps> = ({ onSent }) => {
       caseType: "surgical",
       accessionNo: b.accession_no || b.specimen?.accession_no,
       blockId: b.id,
-      blockLabel: `${b.specimen_label || ""}${b.block_no || ""}`,
+      blockLabel: formatBlockCode(b),
       blockCode: b.block_code,
       isDecal: b.is_decal,
       specimenName: b.specimen_name,

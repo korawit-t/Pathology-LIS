@@ -25,6 +25,7 @@ import TissueProcessingService from "../../../../services/tissueProcessingServic
 import { getProcessingColumns } from "./ProcessingColumns";
 import ProcessOutModal from "../TissueProcessingOutModal/TissueProcessingOutModal";
 import EditProcessingRunModal from "./EditProcessingRunModal";
+import { formatBlockCode } from "../../../../utils/blockLabel";
 
 // นำเข้า Interface จาก types file
 import {
@@ -335,8 +336,7 @@ const ProcessingRunList: React.FC<ProcessingRunListProps> = ({ refreshKey, statu
                                     : "blue"
                               }
                             >
-                              {item.block?.specimen_label}
-                              {item.block?.block_no}
+                              {formatBlockCode(item.block)}
                               {tissue != null && `(${tissue})`}
                             </Tag>
                           </Tooltip>

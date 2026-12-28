@@ -3,6 +3,7 @@ from app.models.nongyne_ihc_result import NongyneIHCResult
 from app.models.nongyne_cyto_stain import NongyneCytologyStain
 from app.models.anatomical_pathology_test import AnatomicalPathologyTest
 from app.models.ihc_marker_option import IHCMarkerOption
+from app.crud.ihc import get_options_by_marker, takes_number
 from app.schemas.ihc import NongyneIHCResultUpsert
 from app.utils.time import local_now
 
@@ -71,6 +72,8 @@ def get_nongyne_result_for_marker(db: Session, case_id: int, ap_test_id: int) ->
 
 
 def upsert_nongyne_result(db: Session, obj_in: NongyneIHCResultUpsert) -> NongyneIHCResult:
+    if not takes_number(get_options_by_marker(db, obj_in.ap_test_id), obj_in.selected_option):
+        obj_in = obj_in.model_copy(update={"numeric_value": None})
     existing = get_nongyne_result_for_marker(db, obj_in.case_id, obj_in.ap_test_id)
     if existing:
         existing.selected_option = obj_in.selected_option

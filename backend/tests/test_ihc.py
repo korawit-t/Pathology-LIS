@@ -6,6 +6,8 @@ selected_option is cleared, and only ever touch stains already in
 {"stained", "completed"} (never "pending"). Also covers generate_ihc_text's
 option-label lookup and numeric-unit formatting."""
 
+import pytest
+
 from app.crud.ihc import (
     upsert_result,
     delete_result,
@@ -81,6 +83,32 @@ class TestSurgicalIHCResult:
 
         assert first.id == second.id
         assert second.selected_option == "negative"
+
+    @pytest.mark.parametrize(
+        ("option", "kept"),
+        [("positive", True), ("negative", False), (None, False), ("removed since", True)],
+    )
+    def test_a_number_is_kept_only_with_an_option_that_takes_one(self, db, admin_user, option, kept):
+        """ER Positive 90 changed to Negative kept the 90, and the report read
+        "Negative, 90%". An older page still sends it."""
+        registrar, _ = admin_user
+        case, specimen = make_signable_case(db, registrar_id=registrar.id)
+        nongyne = make_bare_nongyne_case(db, registrar_id=registrar.id)
+        ihc_test = make_anatomical_pathology_test(db, category="IHC", name="ER")
+        for value, has_numeric in (("positive", "%"), ("negative", None)):
+            create_option(db, IHCMarkerOptionCreate(
+                ap_test_id=ihc_test.id, option_label=value.title(), option_value=value, has_numeric=has_numeric,
+            ))
+
+        surgical = upsert_result(db, IHCResultUpsert(
+            surgical_specimen_id=specimen.id, ap_test_id=ihc_test.id, selected_option=option, numeric_value="90",
+        ))
+        cyto = upsert_nongyne_result(db, NongyneIHCResultUpsert(
+            case_id=nongyne.id, ap_test_id=ihc_test.id, selected_option=option, numeric_value=90,
+        ))
+
+        assert surgical.numeric_value == ("90" if kept else None)
+        assert cyto.numeric_value == (90 if kept else None)
 
     def test_pending_stains_not_touched(self, db, admin_user):
         registrar, _ = admin_user

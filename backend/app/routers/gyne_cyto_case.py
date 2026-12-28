@@ -38,6 +38,7 @@ from app.core.roles import (
 from app.models.gyne_cyto_request_file import GyneCytoRequestFile
 from app.models.gyne_cyto_case import GyneCytologyCase
 from app.models.user import User
+from app.utils.report_release import add_first_out_at
 
 # Clinician and hospital accounts reach only the endpoints named here (what
 # the results portal calls); see InternalStaffOnly before adding one.
@@ -239,7 +240,6 @@ def get_gyne_tat_stats(
     holidays = get_holiday_dates(db)
 
     filters = [
-        GyneCytologyCase.report_at.isnot(None),
         GyneCytologyCase.registered_at.isnot(None),
     ]
     if date_from:
@@ -248,15 +248,14 @@ def get_gyne_tat_stats(
         filters.append(GyneCytologyCase.registered_at <= datetime.combine(date_to, time.max))
 
     cases = (
-        db.query(
-            GyneCytologyCase.id,
-            GyneCytologyCase.registered_at,
-            GyneCytologyCase.report_at,
-            GyneCytologyCase.is_express,
+        add_first_out_at(
+            db.query(GyneCytologyCase.id, GyneCytologyCase.registered_at, GyneCytologyCase.is_express),
+            GyneCytologyCase,
         )
         .filter(*filters)
         .all()
     )
+    cases = [c for c in cases if c.first_out_at]
 
     empty_dist = {"lt3": 0, "t3_5": 0, "t5_10": 0, "gt10": 0}
     empty = {
@@ -285,7 +284,7 @@ def get_gyne_tat_stats(
     on_time_count = 0
 
     for c in cases:
-        tat = business_days_between(c.registered_at, c.report_at, holidays)
+        tat = business_days_between(c.registered_at, c.first_out_at, holidays)
         month_key = c.registered_at.strftime("%Y-%m")
         monthly_map[month_key]["count"] += 1
         monthly_map[month_key]["total_days"] += tat

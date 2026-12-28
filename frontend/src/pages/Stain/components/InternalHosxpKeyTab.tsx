@@ -5,6 +5,7 @@ import type { ColumnsType } from "antd/es/table";
 import SurgicalBlockStainService from "../../../services/surgicalBlockStainService";
 import { useCaseInfoByAccession } from "../../../hooks/useCaseInfoByAccession";
 import { formatPatientName } from "../../../utils/patientName";
+import { formatBlockCode } from "../../../utils/blockLabel";
 import { CAT_COLOR, catLabel, isKeyableStain } from "../stainFilters";
 
 const { Text } = Typography;
@@ -32,6 +33,8 @@ interface BlockLike {
   accession_no?: string | null;
   specimen_label?: string | null;
   block_no?: number | string | null;
+  block_code?: string | null;
+  case_block_seq?: number | null;
   stains?: Array<{
     id: number;
     status?: string | null;
@@ -110,7 +113,7 @@ const InternalHosxpKeyTab: React.FC<InternalHosxpKeyTabProps> = ({
             accession_no: b.accession_no || "-",
             hn: info?.hn || "-",
             patient_name: info?.patient_name || "-",
-            block_code: `${b.specimen_label ?? ""}${b.block_no ?? ""}` || "-",
+            block_code: formatBlockCode(b) || "-",
             stain_name: s.test?.name || "Unknown",
             category: s.test?.category,
             status: s.status || "pending",

@@ -29,6 +29,16 @@ HE_SYSTEM_CODES = ("HE_ROUTINE", "HE_RECUT")
 SPECIAL_STAIN_CATEGORIES = ("histochem", "special stain")
 
 
+def is_special_stain(category: str | None) -> bool:
+    """A test's category, whichever way it is spelled, is special stain."""
+    return (category or "").lower() in SPECIAL_STAIN_CATEGORIES
+
+
+def is_special_stain_category():
+    """is_special_stain as SQL, on the joined AnatomicalPathologyTest."""
+    return func.lower(AnatomicalPathologyTest.category).in_(SPECIAL_STAIN_CATEGORIES)
+
+
 def is_not_he_base_test():
     """The stain's master test is neither routine H&E nor an H&E recut.
 
@@ -49,7 +59,7 @@ def is_special_stain_order():
     """A real in-house special-stain order (AFB, GMS, PAS, …)."""
     return and_(
         AnatomicalPathologyTest.is_external.is_(False),
-        func.lower(AnatomicalPathologyTest.category).in_(SPECIAL_STAIN_CATEGORIES),
+        is_special_stain_category(),
         is_not_he_base_test(),
     )
 

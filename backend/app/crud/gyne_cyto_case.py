@@ -22,6 +22,7 @@ from app.crud.surgical_report_builder import get_consult_pdf_thumbnails_base64
 from app.services.pdf_service import generate_consult_cover_pdf
 from app.utils.case_patch_guard import take_status
 from app.utils.number_lock import lock_number_series
+from app.utils.report_release import add_first_out_at
 
 try:
     from pypdf import PdfWriter
@@ -605,7 +606,7 @@ def get_gyne_statistics(
     if cytotechnologist_id:
         query = query.filter(GyneCytologyCase.cytotechnologist_id == cytotechnologist_id)
 
-    all_cases = query.all()
+    all_cases = add_first_out_at(query, GyneCytologyCase).all()
     total_cases = len(all_cases)
 
     daily_map = defaultdict(lambda: {"total_cases": 0, "total_tt_seconds": 0, "valid_tt_count": 0})
@@ -613,14 +614,14 @@ def get_gyne_statistics(
     total_tt_seconds = 0
     valid_tt_count = 0
 
-    for case in all_cases:
+    for case, first_out_at in all_cases:
         if not case.registered_at:
             continue
         reg_date = case.registered_at.strftime("%Y-%m-%d")
         daily_map[reg_date]["total_cases"] += 1
 
-        if case.is_reported and case.report_at:
-            delta = case.report_at - case.registered_at
+        if first_out_at:
+            delta = first_out_at - case.registered_at
             secs = max(delta.total_seconds(), 0)
             daily_map[reg_date]["total_tt_seconds"] += secs
             daily_map[reg_date]["valid_tt_count"] += 1

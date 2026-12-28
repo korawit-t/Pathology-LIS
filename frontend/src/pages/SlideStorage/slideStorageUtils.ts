@@ -39,26 +39,29 @@ export function matchScannedSlide(
 
   // A sticker's QR holds accession + block code run together, so it never
   // appears inside the readable `code` label — match it against `barcodes`.
-  // Falling back to a prefix also lets staff type just an accession no.
+  // Staff may also type a whole accession no. Nothing shorter: the code of a
+  // slide that isn't waiting here is often the start of another's (slide 4821
+  // and 48210, block A1 and A10), and that one would be filed in its place.
   const exact: PendingSlideMatch[] = [];
-  const prefix: PendingSlideMatch[] = [];
+  const byCase: PendingSlideMatch[] = [];
 
   pending.forEach((caseNode) => {
+    const isCase = normalizeCode(caseNode.code) === scanned;
     caseNode.children?.forEach((slide) => {
       const codes = (slide.barcodes ?? [slide.code]).map(normalizeCode);
-      if (codes.some((c) => c === scanned)) {
+      if (codes.includes(scanned)) {
         exact.push({ slide, accessionNo: caseNode.code });
-      } else if (codes.some((c) => c.startsWith(scanned))) {
-        prefix.push({ slide, accessionNo: caseNode.code });
+      } else if (isCase) {
+        byCase.push({ slide, accessionNo: caseNode.code });
       }
     });
   });
 
-  const candidates = exact.length > 0 ? exact : prefix;
+  const candidates = exact.length > 0 ? exact : byCase;
   if (candidates.length === 0) return { status: "not_found" };
 
-  // A full barcode is unique to one case; a short or partial one need not be,
-  // and filing a slide under the wrong case is worse than making staff pick.
+  // One code names one case; should two ever share it, filing a slide under
+  // the wrong case is worse than making staff pick.
   const matchedCases = new Set(candidates.map((c) => c.accessionNo));
   if (matchedCases.size > 1) {
     return { status: "ambiguous", caseCount: matchedCases.size };

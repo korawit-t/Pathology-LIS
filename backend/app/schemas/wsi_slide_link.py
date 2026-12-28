@@ -52,7 +52,7 @@ class WsiSlideLinkResponse(BaseModel):
             ]
         }
         if blk and spec:
-            result["block_code"] = f"{spec.specimen_label}{blk.block_no}"
+            result["block_code"] = blk.block_code
         if case:
             result["accession_no"] = case.accession_no
         return result

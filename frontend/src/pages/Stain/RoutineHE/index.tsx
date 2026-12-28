@@ -14,6 +14,7 @@ import SurgicalBlockStainService from "../../../services/surgicalBlockStainServi
 import { StainingRunResponse, StainRequest } from "../../../types/stains";
 import PageContainer from "../../../components/Layout/PageContainer";
 import { executePrint } from "../PrintStickerHE/utils/generateHEStickers";
+import { formatBlockCode } from "../../../utils/blockLabel";
 
 const { Title, Text } = Typography;
 
@@ -167,12 +168,8 @@ const RoutineHEManager: React.FC = () => {
                     const accession =
                       sCase?.accession_no || block?.accession_no || "N/A";
 
-                    const bLabel = block?.specimen_label || specimen?.specimen_label || "";
-                    const bNo = block?.block_no ? String(block.block_no) : "";
                     const bCode =
-                      bLabel && bNo
-                        ? `${bLabel}${bNo}`
-                        : block?.block_code || "N/A";
+                      formatBlockCode(block, block?.specimen_label || specimen?.specimen_label) || "N/A";
 
                     return (
                       <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>

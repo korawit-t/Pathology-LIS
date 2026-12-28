@@ -34,6 +34,7 @@ from app.crud import outlab_consult_request as consult_crud
 from app.crud import cyto_path_correlation as cyto_path_qc
 from app.crud import nongyne_cyto_stain as nongyne_stain_crud
 from app.utils.cosign_guard import assert_can_cosign
+from app.utils.report_release import last_out_at
 
 _BKK = ZoneInfo("Asia/Bangkok")
 
@@ -847,6 +848,7 @@ def process_nongyne_report_approval(
             if db_case and not db_case.is_cancelled:
                 db_case.status = "screened"
                 db_case.is_reported = False
+                db_case.report_at = last_out_at(db, db_case)
     else:
         raise HTTPException(status_code=400, detail=f"Unknown action: {action}")
 

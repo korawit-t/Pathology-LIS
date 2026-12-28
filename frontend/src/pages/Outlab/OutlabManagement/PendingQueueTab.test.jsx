@@ -87,6 +87,16 @@ describe("PendingQueueTab", () => {
     expect(screen.queryByText("S26-00003")).not.toBeInTheDocument();
   });
 
+  it("names the block as its sticker does on a site that letters blocks across the case", async () => {
+    SurgicalBlockService.getBlocks.mockResolvedValue({
+      items: [makeBlock({ specimen_label: "2", block_no: 1, block_code: "D" })],
+    });
+    render(<PendingQueueTab onSent={vi.fn()} />);
+
+    expect(await screen.findByText("D")).toBeInTheDocument();
+    expect(screen.queryByText("21")).not.toBeInTheDocument();
+  });
+
   it("disables Send button until at least one block is selected", async () => {
     SurgicalBlockService.getBlocks.mockResolvedValue({ items: [makeBlock()] });
     render(<PendingQueueTab onSent={vi.fn()} />);

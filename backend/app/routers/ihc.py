@@ -400,20 +400,22 @@ def get_ihc_case_list(
     start = date_type.fromisoformat(start_date)
     end = date_type.fromisoformat(end_date)
 
-    def _label_for(option_value: Optional[str], ap_test_id: int, option_map: dict) -> str:
-        if not option_value:
-            return ""
-        return option_map.get((ap_test_id, option_value), option_value)
-
-    def _build_option_map(db, ap_test_ids: list) -> dict:
-        if not ap_test_ids:
-            return {}
-        rows = (
-            db.query(IHCMarkerOption.ap_test_id, IHCMarkerOption.option_value, IHCMarkerOption.option_label)
-            .filter(IHCMarkerOption.ap_test_id.in_(ap_test_ids))
-            .all()
+    def _label_for(result, options_by_test: dict) -> str:
+        options = options_by_test.get(result.ap_test_id, [])
+        label = next(
+            (o.option_label for o in options if o.option_value == result.selected_option),
+            result.selected_option,
         )
-        return {(r.ap_test_id, r.option_value): r.option_label for r in rows}
+        number = result.numeric_value
+        if number is None or not ihc_crud.takes_number(options, result.selected_option):
+            return label
+        return f"{label} ({number:g})" if isinstance(number, float) else f"{label} ({number})"
+
+    def _options_by_test(db, ap_test_ids: list) -> dict:
+        by_test: dict = {}
+        for option in db.query(IHCMarkerOption).filter(IHCMarkerOption.ap_test_id.in_(ap_test_ids)):
+            by_test.setdefault(option.ap_test_id, []).append(option)
+        return by_test
 
     def _build_extra_field_strings_by_result(db, ihc_result_ids: list) -> dict:
         """Surgical-only (no nongyne_ihc_result_extra_values table exists yet).
@@ -488,7 +490,7 @@ def get_ihc_case_list(
     )
 
     surg_ap_ids = list({r.ap_test_id for r in surg_results})
-    surg_option_map = _build_option_map(db, surg_ap_ids)
+    surg_options = _options_by_test(db, surg_ap_ids)
     surg_extra_by_result = _build_extra_field_strings_by_result(db, [r.ihc_result_id for r in surg_results])
 
     # Collect latest signed diagnosis per specimen
@@ -523,9 +525,7 @@ def get_ihc_case_list(
                 "diagnosis": surg_diag_map.get(r.specimen_id, ""),
                 "ihc": {},
             }
-        label = _label_for(r.selected_option, r.ap_test_id, surg_option_map)
-        if r.numeric_value is not None:
-            label = f"{label} ({r.numeric_value})"
+        label = _label_for(r, surg_options)
         for extra_str in surg_extra_by_result.get(r.ihc_result_id, []):
             label = f"{label}, {extra_str}"
         surg_specimen_map[key]["ihc"][r.marker_name] = label
@@ -558,7 +558,7 @@ def get_ihc_case_list(
     )
 
     ng_ap_ids = list({r.ap_test_id for r in ng_results})
-    ng_option_map = _build_option_map(db, ng_ap_ids)
+    ng_options = _options_by_test(db, ng_ap_ids)
 
     ng_diag_map: dict = {}
     if ng_results:
@@ -587,10 +587,7 @@ def get_ihc_case_list(
                 "diagnosis": ng_diag_map.get(r.case_id, ""),
                 "ihc": {},
             }
-        label = _label_for(r.selected_option, r.ap_test_id, ng_option_map)
-        if r.numeric_value is not None:
-            label = f"{label} ({r.numeric_value:g})"
-        ng_case_map[r.case_id]["ihc"][r.marker_name] = label
+        ng_case_map[r.case_id]["ihc"][r.marker_name] = _label_for(r, ng_options)
         if r.marker_name not in ng_columns_seen:
             ng_columns_seen.add(r.marker_name)
             ng_columns_set.append(r.marker_name)

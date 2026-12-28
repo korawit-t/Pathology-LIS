@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useRef, useState, useMemo } from "react";
 import {
   Button,
   Table,
@@ -43,6 +43,7 @@ import AccessionTag from "../../components/AccessionTag";
 import logger from "../../utils/logger";
 import { calculateTATProgress } from "../../utils/tatUtils";
 import { renderConsultBadge } from "../../utils/consultBadge";
+import { fetchAllPages } from "../../utils/fetchAllPages";
 
 const { Text } = Typography;
 
@@ -96,6 +97,15 @@ const QC_REVIEW_SUB_TABS: Record<QcReviewScope, string> = {
   unassigned: "qc_review_unassigned",
 };
 
+const PAGE_SIZE = 50;
+
+// "stained" (Pending Report) is a merged view of stained + co_sign + awaiting_cosign
+const PENDING_REPORT_SUB_TABS = ["stained", "co_sign", "awaiting_cosign"];
+
+// Queues of work, fetched whole: Pending Report merges three lists, and QC
+// Review puts abnormal cases first, which only works over the full pile.
+const WHOLE_TABS = ["stained", "qc_review"];
+
 const CYTO_TABS = [
   { label: "All", value: "all" },
   { label: "Pending Report", value: "stained" },
@@ -121,6 +131,8 @@ const GyneCytoWorklist: React.FC<GyneCytoWorklistProps> = ({
 }) => {
   const [cases, setCases] = useState<GyneCytologyCase[]>([]);
   const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const latestLoad = useRef(0);
   const [loading, setLoading] = useState(true);
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [activeTab, setActiveTab] = useState<string | null>(null);
@@ -319,8 +331,25 @@ const GyneCytoWorklist: React.FC<GyneCytoWorklistProps> = ({
     }
   };
 
-  // "stained" (Pending Report) is a merged view of stained + co_sign + awaiting_cosign
-  const PENDING_REPORT_SUB_TABS = ["stained", "co_sign", "awaiting_cosign"];
+  const fetchPendingReport = async (
+    userId: number,
+    extraParams: Record<string, unknown> = {},
+  ): Promise<GyneCytologyCase[]> => {
+    const lists = await Promise.all(
+      PENDING_REPORT_SUB_TABS.map((sub) =>
+        fetchAllPages((skip, limit) =>
+          GyneCytologyCaseService.getAll({
+            ...buildTabParams(sub, userId),
+            ...extraParams,
+            skip,
+            limit,
+          }),
+        ),
+      ),
+    );
+    // A case can be in more than one of the three.
+    return [...new Map(lists.flat().map((c) => [c.id, c])).values()];
+  };
 
   const loadAllTabCounts = async (userId: number, tabs: typeof tabOptions) => {
     try {
@@ -345,17 +374,8 @@ const GyneCytoWorklist: React.FC<GyneCytoWorklistProps> = ({
               [QC_REVIEW_SUB_TABS.unassigned, unassigned.total],
             ];
           }
-          if (t.value === "stained") {
-            const subTotals = await Promise.all(
-              PENDING_REPORT_SUB_TABS.map((sub) =>
-                GyneCytologyCaseService.getAll({
-                  ...buildTabParams(sub, userId),
-                  limit: 1,
-                }),
-              ),
-            );
-            return [[t.value, subTotals.reduce((sum, d) => sum + d.total, 0)]];
-          }
+          // Counted by loadPendingReportIds, each case once.
+          if (t.value === "stained") return [];
           const data = await GyneCytologyCaseService.getAll({
             ...buildTabParams(t.value, userId),
             limit: 1,
@@ -363,27 +383,19 @@ const GyneCytoWorklist: React.FC<GyneCytoWorklistProps> = ({
           return [[t.value, data.total]];
         }),
       );
-      setTabCounts(Object.fromEntries(entries.flat()));
+      setTabCounts((prev) => ({ ...prev, ...Object.fromEntries(entries.flat()) }));
     } catch {
       // non-critical
     }
   };
 
-  // Fetch the full id set behind "Pending Report" (not just its count) so the
-  // "All" tab can pin those cases to the top regardless of accession number.
+  // The full id set behind "Pending Report": its badge, and what lets the
+  // "All" tab pin those cases to the top regardless of accession number.
   const loadPendingReportIds = async (userId: number) => {
     try {
-      const results = await Promise.all(
-        PENDING_REPORT_SUB_TABS.map((sub) =>
-          GyneCytologyCaseService.getAll({
-            ...buildTabParams(sub, userId),
-            limit: 500,
-          }),
-        ),
-      );
-      const ids = new Set<number>();
-      results.forEach((r) => r.items.forEach((c: GyneCytologyCase) => ids.add(c.id)));
+      const ids = new Set((await fetchPendingReport(userId)).map((c) => c.id));
       setPendingReportIds(ids);
+      setTabCounts((prev) => ({ ...prev, stained: ids.size }));
     } catch {
       // non-critical
     }
@@ -399,12 +411,15 @@ const GyneCytoWorklist: React.FC<GyneCytoWorklistProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser, isPathologist]);
 
+  // A tab fetched whole turns its pages in the table, without the server.
+  const serverPage = WHOLE_TABS.includes(activeTab ?? "") ? 1 : page;
+
   useEffect(() => {
     if (currentUser && activeTab !== null) {
       loadCases();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUser, activeTab, searchText, qcReviewScope]);
+  }, [currentUser, activeTab, searchText, qcReviewScope, serverPage]);
 
   useEffect(() => {
     if (refreshTrigger && currentUser && activeTab !== null) {
@@ -416,65 +431,72 @@ const GyneCytoWorklist: React.FC<GyneCytoWorklistProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshTrigger]);
 
-  // Keep the active tab's badge in sync with the exact total once loaded
-  useEffect(() => {
-    if (activeTab === "qc_review") {
-      // The table only holds one pile, so update that pile and re-sum
-      setTabCounts((prev) => {
-        const next = { ...prev, [QC_REVIEW_SUB_TABS[qcReviewScope]]: total };
-        next.qc_review =
-          (next[QC_REVIEW_SUB_TABS.mine] ?? 0) +
-          (next[QC_REVIEW_SUB_TABS.unassigned] ?? 0);
-        return next;
-      });
-    } else if (activeTab) {
-      setTabCounts((prev) => ({ ...prev, [activeTab]: total }));
+  // Keep the active tab's badge at the exact total just loaded
+  const syncTabCount = (tab: string, count: number) => {
+    if (tab !== "qc_review") {
+      setTabCounts((prev) => ({ ...prev, [tab]: count }));
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, total]);
+    // The table only holds one pile, so update that pile and re-sum
+    setTabCounts((prev) => {
+      const next = { ...prev, [QC_REVIEW_SUB_TABS[qcReviewScope]]: count };
+      next.qc_review =
+        (next[QC_REVIEW_SUB_TABS.mine] ?? 0) +
+        (next[QC_REVIEW_SUB_TABS.unassigned] ?? 0);
+      return next;
+    });
+  };
 
   const loadCases = async () => {
     if (!currentUser || activeTab === null) return;
+    const load = ++latestLoad.current;
+    const isLatest = () => load === latestLoad.current;
+    const search = searchText.trim();
+    const searchParam = search ? { search } : {};
     try {
       setLoading(true);
-      const searchParam = searchText.trim() ? { search: searchText.trim() } : {};
 
+      let items: GyneCytologyCase[];
+      let count: number;
       if (activeTab === "stained") {
-        // Pending Report = union of stained + co_sign + awaiting_cosign
-        const results = await Promise.all(
-          PENDING_REPORT_SUB_TABS.map((sub) =>
-            GyneCytologyCaseService.getAll({
-              limit: 50,
-              ...buildTabParams(sub, currentUser.id),
-              ...searchParam,
-            }),
-          ),
+        items = await fetchPendingReport(currentUser.id, searchParam);
+        count = items.length;
+      } else if (activeTab === "qc_review") {
+        items = await fetchAllPages((skip, limit) =>
+          GyneCytologyCaseService.getAll({
+            ...buildTabParams(QC_REVIEW_SUB_TABS[qcReviewScope], currentUser.id),
+            ...searchParam,
+            skip,
+            limit,
+          }),
         );
-        const merged = new Map<number, GyneCytologyCase>();
-        results.forEach((r) =>
-          r.items.forEach((c: GyneCytologyCase) => merged.set(c.id, c)),
-        );
-        const mergedItems = Array.from(merged.values());
-        setCases(mergedItems);
-        setTotal(mergedItems.length);
+        count = items.length;
+      } else {
+        const data = await GyneCytologyCaseService.getAll({
+          ...buildTabParams(activeTab, currentUser.id),
+          ...searchParam,
+          skip: (serverPage - 1) * PAGE_SIZE,
+          limit: PAGE_SIZE,
+        });
+        items = data.items;
+        count = data.total;
+      }
+      // Another tab, search or page has been asked for since.
+      if (!isLatest()) return;
+
+      // The last case of the last page has moved on: show the page before.
+      const lastPage = Math.max(1, Math.ceil(count / PAGE_SIZE));
+      if (serverPage > lastPage) {
+        setPage(lastPage);
         return;
       }
-
-      const tabKey =
-        activeTab === "qc_review" ? QC_REVIEW_SUB_TABS[qcReviewScope] : activeTab;
-      const params: Record<string, unknown> = {
-        limit: 50,
-        ...buildTabParams(tabKey, currentUser.id),
-        ...searchParam,
-      };
-
-      const data = await GyneCytologyCaseService.getAll(params);
-      setCases(data.items);
-      setTotal(data.total);
+      setCases(items);
+      setTotal(count);
+      if (!search) syncTabCount(activeTab, count);
     } catch {
-      message.error("Failed to load case data");
+      if (isLatest()) message.error("Failed to load case data");
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
   };
 
@@ -926,6 +948,7 @@ const GyneCytoWorklist: React.FC<GyneCytoWorklistProps> = ({
             onChange={(value) => {
               setActiveTab(value as string);
               setSearchText("");
+              setPage(1);
             }}
           />
         )}
@@ -937,7 +960,10 @@ const GyneCytoWorklist: React.FC<GyneCytoWorklistProps> = ({
             allowClear
             enterButton
             defaultValue={searchText}
-            onSearch={(val) => setSearchText(val)}
+            onSearch={(val) => {
+              setSearchText(val);
+              setPage(1);
+            }}
           />
         </div>
       </div>
@@ -955,7 +981,10 @@ const GyneCytoWorklist: React.FC<GyneCytoWorklistProps> = ({
           <Segmented
             options={qcReviewScopeOptions}
             value={qcReviewScope}
-            onChange={(value) => setQcReviewScope(value as QcReviewScope)}
+            onChange={(value) => {
+              setQcReviewScope(value as QcReviewScope);
+              setPage(1);
+            }}
           />
         </div>
       )}
@@ -974,8 +1003,10 @@ const GyneCytoWorklist: React.FC<GyneCytoWorklistProps> = ({
           style: { cursor: "pointer" },
         })}
         pagination={{
+          current: page,
+          onChange: setPage,
           total,
-          pageSize: 50,
+          pageSize: PAGE_SIZE,
           showSizeChanger: false,
           hideOnSinglePage: true,
         }}

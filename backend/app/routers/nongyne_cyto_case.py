@@ -37,6 +37,7 @@ from app.dependencies.auth import get_current_user, assert_hospital_scoped_acces
 from app.models.nongyne_request_file import NongyneRequestFile
 from app.models.nongyne_cyto_case import NongyneCytologyCase
 from app.models.user import User
+from app.utils.report_release import add_first_out_at
 
 router = APIRouter(prefix="/nongyne-cytology", tags=["Nongyne Cytology"])
 
@@ -164,7 +165,6 @@ def get_nongyne_tat_stats(
     holidays = get_holiday_dates(db)
 
     filters = [
-        NongyneCytologyCase.report_at.isnot(None),
         NongyneCytologyCase.registered_at.isnot(None),
     ]
     if date_from:
@@ -173,15 +173,14 @@ def get_nongyne_tat_stats(
         filters.append(NongyneCytologyCase.registered_at <= datetime.combine(date_to, time.max))
 
     cases = (
-        db.query(
-            NongyneCytologyCase.id,
-            NongyneCytologyCase.registered_at,
-            NongyneCytologyCase.report_at,
-            NongyneCytologyCase.is_express,
+        add_first_out_at(
+            db.query(NongyneCytologyCase.id, NongyneCytologyCase.registered_at, NongyneCytologyCase.is_express),
+            NongyneCytologyCase,
         )
         .filter(*filters)
         .all()
     )
+    cases = [c for c in cases if c.first_out_at]
 
     empty_dist = {"lt3": 0, "t3_5": 0, "t5_10": 0, "gt10": 0}
     empty = {
@@ -210,7 +209,7 @@ def get_nongyne_tat_stats(
     on_time_count = 0
 
     for c in cases:
-        tat = business_days_between(c.registered_at, c.report_at, holidays)
+        tat = business_days_between(c.registered_at, c.first_out_at, holidays)
         month_key = c.registered_at.strftime("%Y-%m")
         monthly_map[month_key]["count"] += 1
         monthly_map[month_key]["total_days"] += tat

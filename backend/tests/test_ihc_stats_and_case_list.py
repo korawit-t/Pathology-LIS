@@ -15,6 +15,8 @@ from app.crud.ihc import (
     upsert_extra_value,
 )
 from app.crud.nongyne_ihc import upsert_nongyne_result
+from app.models.ihc_result import IHCResult
+from app.models.nongyne_ihc_result import NongyneIHCResult
 from app.schemas.ihc import (
     IHCResultUpsert,
     NongyneIHCResultUpsert,
@@ -109,7 +111,7 @@ class TestIHCCaseList:
         case, specimen = make_signable_case(db, registrar_id=registrar.id)
         ihc_test = make_anatomical_pathology_test(db, category="IHC", name="ER-CaseList")
         create_option(db, IHCMarkerOptionCreate(
-            ap_test_id=ihc_test.id, option_label="Positive", option_value="positive",
+            ap_test_id=ihc_test.id, option_label="Positive", option_value="positive", has_numeric="%",
         ))
         upsert_result(db, IHCResultUpsert(
             surgical_specimen_id=specimen.id, ap_test_id=ihc_test.id,
@@ -131,7 +133,7 @@ class TestIHCCaseList:
         case, specimen = make_signable_case(db, registrar_id=registrar.id)
         ihc_test = make_anatomical_pathology_test(db, category="IHC", name="ER-Extra-CaseList")
         create_option(db, IHCMarkerOptionCreate(
-            ap_test_id=ihc_test.id, option_label="Positive", option_value="positive",
+            ap_test_id=ihc_test.id, option_label="Positive", option_value="positive", has_numeric="%",
         ))
         field = create_extra_field(db, IHCMarkerExtraFieldCreate(
             ap_test_id=ihc_test.id, field_key="intensity", label="Intensity", field_type="select",
@@ -179,7 +181,7 @@ class TestIHCCaseList:
         case = make_bare_nongyne_case(db, registrar_id=registrar.id)
         ihc_test = make_anatomical_pathology_test(db, category="IHC", name="Ki67-CaseList")
         create_option(db, IHCMarkerOptionCreate(
-            ap_test_id=ihc_test.id, option_label="Positive", option_value="positive",
+            ap_test_id=ihc_test.id, option_label="Positive", option_value="positive", has_numeric="%",
         ))
         upsert_nongyne_result(db, NongyneIHCResultUpsert(
             case_id=case.id, ap_test_id=ihc_test.id, selected_option="positive", numeric_value=40.0,
@@ -190,6 +192,32 @@ class TestIHCCaseList:
         nongyne = res.json()["nongyne"]
         row = next(r for r in nongyne["rows"] if r["accession_no"] == case.accession_no)
         assert row["ihc"]["Ki67-CaseList"] == "Positive (40)"
+
+    def test_leaves_out_a_number_saved_under_an_option_that_takes_none(self, db, admin_client, admin_user):
+        """Rows saved before the panel cleared it: ER Positive 90, then Negative."""
+        registrar, _ = admin_user
+        case, specimen = make_signable_case(db, registrar_id=registrar.id)
+        nongyne = make_bare_nongyne_case(db, registrar_id=registrar.id)
+        ihc_test = make_anatomical_pathology_test(db, category="IHC", name="ER-Stale-CaseList")
+        create_option(db, IHCMarkerOptionCreate(
+            ap_test_id=ihc_test.id, option_label="Positive", option_value="positive", has_numeric="%",
+        ))
+        create_option(db, IHCMarkerOptionCreate(
+            ap_test_id=ihc_test.id, option_label="Negative", option_value="negative",
+        ))
+        db.add(IHCResult(
+            surgical_specimen_id=specimen.id, ap_test_id=ihc_test.id, selected_option="negative", numeric_value="90",
+        ))
+        db.add(NongyneIHCResult(
+            case_id=nongyne.id, ap_test_id=ihc_test.id, selected_option="negative", numeric_value=90.0,
+        ))
+        db.commit()
+
+        body = admin_client.get("/ihc/case-list", params={"start_date": YESTERDAY, "end_date": TOMORROW}).json()
+
+        for rows, accession_no in ((body["surgical"]["rows"], case.accession_no), (body["nongyne"]["rows"], nongyne.accession_no)):
+            row = next(r for r in rows if r["accession_no"] == accession_no)
+            assert row["ihc"]["ER-Stale-CaseList"] == "Negative"
 
     def test_omits_numeric_suffix_when_no_numeric_value_recorded(self, db, admin_client, admin_user):
         registrar, _ = admin_user

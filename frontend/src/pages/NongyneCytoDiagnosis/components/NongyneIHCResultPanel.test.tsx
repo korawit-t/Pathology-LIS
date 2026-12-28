@@ -1,5 +1,6 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { Form } from "antd";
+import type { FormInstance } from "antd";
 import NongyneIHCResultPanel from "./NongyneIHCResultPanel";
 import { IHCService } from "../../../services/ihcService";
 import NongyneStainService from "../../../services/nongyneStainService";
@@ -35,12 +36,19 @@ vi.mock("./NongyneStainOrderPage", async (importOriginal) => {
 const mockGetPanel = IHCService.getNongynePanel as ReturnType<typeof vi.fn>;
 const mockGetByCaseId = NongyneStainService.getByCaseId as ReturnType<typeof vi.fn>;
 
-const renderPanel = (isLocked = false) =>
-  render(
-    <Form>
+const mockUpsert = IHCService.upsertNongyneResult as ReturnType<typeof vi.fn>;
+
+let formRef: FormInstance;
+const Harness = ({ isLocked }: { isLocked: boolean }) => {
+  const [form] = Form.useForm();
+  formRef = form;
+  return (
+    <Form form={form}>
       <NongyneIHCResultPanel caseId={7} isLocked={isLocked} caseInfo={{ accession_no: "N26-00123" }} />
-    </Form>,
+    </Form>
   );
+};
+const renderPanel = (isLocked = false) => render(<Harness isLocked={isLocked} />);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -80,5 +88,26 @@ describe("NongyneIHCResultPanel", () => {
     expect(screen.queryByText("Order IHC / Stain")).not.toBeInTheDocument();
     // The summary stays: it's a read-only record of what was ordered
     expect(await screen.findByText("PAS")).toBeInTheDocument();
+  });
+
+  it("drops the number when the result becomes one that takes none", async () => {
+    const options = [
+      { id: 1, ap_test_id: 2, option_label: "Positive", option_value: "positive", display_order: 0, has_numeric: "%", numeric_unit: "%" },
+      { id: 2, ap_test_id: 2, option_label: "Negative", option_value: "negative", display_order: 1 },
+    ];
+    const result = { id: 1, case_id: 7, ap_test_id: 2, selected_option: "positive", numeric_value: 90, note: null, updated_at: "" };
+    mockGetPanel.mockResolvedValue([{ ap_test_id: 2, marker_name: "CK7", options, result }]);
+    // An older server keeps the number; the text must still leave it out.
+    mockUpsert.mockResolvedValue({ ...result, selected_option: "negative" });
+    renderPanel();
+    fireEvent.click(await screen.findByText("Negative"));
+    await waitFor(() =>
+      expect(mockUpsert).toHaveBeenCalledWith(
+        expect.objectContaining({ selected_option: "negative", numeric_value: null }),
+      ),
+    );
+    await waitFor(() => expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument());
+    fireEvent.click(screen.getByText("Insert → Diagnosis"));
+    expect(formRef.getFieldValue("diagnosis")).toContain("CK7: Negative</li>");
   });
 });

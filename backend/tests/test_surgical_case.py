@@ -8,7 +8,7 @@ aggregations (get_case_cost_summary's quantity rollup across specimen-tests
 and block-stains, get_dashboard_summary's TAT overdue/warning buckets)."""
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from fastapi import HTTPException
@@ -36,6 +36,7 @@ from app.utils.time import local_now
 from tests.factories import (
     make_signable_case,
     make_bare_case,
+    make_hospital,
     make_block,
     make_block_stain,
     make_anatomical_pathology_test,
@@ -329,6 +330,32 @@ class TestGetHospitalBillingSummary:
         assert cancelled_case.id not in result_ids
         matching = next(i for i in result["items"] if i["case_id"] == case.id)
         assert matching["grand_total"] == 50.0
+
+
+    def test_the_last_day_is_billed_whole(self, db, admin_user, admin_client):
+        """A day picked in the calendar arrives as its midnight."""
+        registrar, _ = admin_user
+        hospital = make_hospital(db)
+        by_day = {}
+        for registered_at in (
+            datetime(2026, 12, 2, 23, 59), datetime(2026, 12, 3, 0, 0), datetime(2026, 12, 9, 8, 0),
+            datetime(2026, 12, 9, 23, 59, 30), datetime(2026, 12, 10, 0, 0),
+        ):
+            case = make_bare_case(db, registrar_id=registrar.id, hospital=hospital)
+            case.registered_at = registered_at
+            by_day[registered_at] = case.id
+        db.commit()
+        wanted = [cid for at, cid in by_day.items() if 3 <= at.day <= 9]
+
+        for start, end in (
+            ("2026-12-03T00:00:00", "2026-12-09T00:00:00"),
+            ("2026-12-03T14:30:00", "2026-12-09T23:59:59"),
+        ):
+            res = admin_client.get(
+                "/surgical-cases/hospital-billing-summary",
+                params={"start_date": start, "end_date": end, "hospital_id": hospital.id},
+            )
+            assert [i["case_id"] for i in res.json()["items"]] == wanted
 
 
 class TestGetDashboardSummary:

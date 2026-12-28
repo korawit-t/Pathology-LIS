@@ -317,6 +317,11 @@ class TestNongyneIHCResults:
         saved = upsert_nongyne_result(
             db, NongyneIHCResultUpsert(case_id=case.id, ap_test_id=marker.id, **result)
         ) if result else None
+        if "numeric_value" in result:
+            # A number with no option beside it: rows from before saving an
+            # option that takes none cleared it.
+            saved.numeric_value = result["numeric_value"]
+            db.commit()
         db.add(NongyneCytoReport(
             case_id=case.id, pathologist_id=user_id, status="published",
             published_at=local_now() + timedelta(milliseconds=1),
